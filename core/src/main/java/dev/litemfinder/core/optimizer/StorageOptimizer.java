@@ -52,7 +52,7 @@ public final class StorageOptimizer {
 
             tasks.add(new MoveTask(
                     source,
-                    group.containers().getFirst(),
+                    group.containers().get(0),
                     group.id(),
                     entry.stack().item(),
                     entry.stack().count()

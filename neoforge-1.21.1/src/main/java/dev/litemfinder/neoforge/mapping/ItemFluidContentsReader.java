@@ -18,7 +18,11 @@ public final class ItemFluidContentsReader {
                 return dev.litemfinder.neoforge.compat.SophisticatedBackpackTankContents.readLoose(stack);
             }
             var handler = stack.copy().getCapability(Capabilities.FluidHandler.ITEM);
-            return Optional.of(handler == null ? new FluidInventory(List.of()) : FluidInventory.fromHandler(handler));
+            if (handler == null) return Optional.of(new FluidInventory(List.of()));
+            var inventory = FluidInventory.fromHandler(handler);
+            if (!(stack.getItem() instanceof net.minecraft.world.item.BucketItem)
+                    && inventory.tanks().stream().noneMatch(tank -> tank.amount() > 0)) return Optional.empty();
+            return Optional.of(inventory);
         } catch (RuntimeException | LinkageError failure) { return Optional.empty(); }
     }
     public static FluidInventory scale(FluidInventory inventory, int count) {

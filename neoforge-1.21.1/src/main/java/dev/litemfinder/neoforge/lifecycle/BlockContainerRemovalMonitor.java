@@ -5,6 +5,7 @@ import dev.litemfinder.core.model.ContainerId;
 import dev.litemfinder.core.model.InventorySnapshot;
 import dev.litemfinder.core.model.NamespacedId;
 import dev.litemfinder.core.model.WorldLocation;
+import dev.litemfinder.core.snapshot.RemovalEvidence;
 import dev.litemfinder.neoforge.diagnostics.CaptureDiagnostics;
 import dev.litemfinder.neoforge.identity.MinecraftScopeResolver;
 import dev.litemfinder.neoforge.mapping.MinecraftIds;
@@ -22,10 +23,7 @@ import org.slf4j.Logger;
 
 import java.util.Objects;
 import java.util.Optional;
-import java.util.HashMap;
 import java.util.HashSet;
-import java.util.Map;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Removes indexed block containers after the loaded client world confirms they no longer exist. */
 public final class BlockContainerRemovalMonitor {
@@ -37,7 +35,7 @@ public final class BlockContainerRemovalMonitor {
     private final SnapshotStorageCoordinator storage;
     private final MinecraftScopeResolver scopes;
     private final CaptureDiagnostics diagnostics;
-    private final Map<ContainerId, Observation> observations = new HashMap<>();
+    private final RemovalEvidence evidence = new RemovalEvidence();
 
     private int ticksUntilCheck;
     private long ticks;
@@ -88,14 +86,14 @@ public final class BlockContainerRemovalMonitor {
             currentIds.add(id);
             BlockPos position = new BlockPos(location.x(), location.y(), location.z());
             if (!level.isInWorldBounds(position)) {
-                forget(id);
+                evidence.forget(id);
                 continue;
             }
             // hasChunk alone does not establish that this client's full block data is available.
             var access = level.getChunk(SectionPos.blockToSectionCoord(position.getX()),
                     SectionPos.blockToSectionCoord(position.getZ()), ChunkStatus.FULL, false);
             if (!(access instanceof LevelChunk chunk) || access instanceof EmptyLevelChunk) {
-                forget(id);
+                evidence.forget(id);
                 continue;
             }
             BlockState state = level.getBlockState(position);
@@ -103,34 +101,13 @@ public final class BlockContainerRemovalMonitor {
             // A legacy/recovered record with no known native identity cannot prove a later replacement.
             // Keep it until a fresh inventory observation supplies that identity.
             if (expectedBlock == null) {
-                forget(id);
+                evidence.forget(id);
                 continue;
             }
-            if (stillMatches(snapshot, state)) {
-                forget(id);
-                observations.put(id, new Observation(chunk, expectedBlock));
-                continue;
-            }
-            Observation observation = observations.get(id);
-            // Restored records are historical. Initial air/replacements are not evidence of destruction.
-            // Require a positive sighting in this exact chunk instance before accepting a later change.
-            if (observation == null || observation.chunk != chunk
-                    || !Objects.equals(observation.expectedBlock, expectedBlock)) {
-                forget(id);
-                continue;
-            }
-            if (!state.equals(observation.missingState)) {
-                observation.missingState = state;
-                observation.missingSince = ticks;
-            } else if (ticks - observation.missingSince >= CONFIRM_REMOVAL_TICKS && !observation.queued) {
-                queueRemoval(snapshot, observation);
-            }
+            evidence.observe(id, chunk, expectedBlock, stillMatches(snapshot, state), state, ticks, CONFIRM_REMOVAL_TICKS)
+                    .ifPresent(confirmation -> queueRemoval(snapshot, confirmation));
         }
-        observations.keySet().removeIf(id -> {
-            if (currentIds.contains(id)) return false;
-            observations.get(id).valid.set(false);
-            return true;
-        });
+        evidence.retainOnly(currentIds);
     }
 
     public void reset() {
@@ -138,8 +115,7 @@ public final class BlockContainerRemovalMonitor {
         ticks = 0;
         activeLevel = null;
         activeScope = null;
-        observations.values().forEach(observation -> observation.valid.set(false));
-        observations.clear();
+        evidence.reset();
     }
 
     static boolean stillMatches(InventorySnapshot snapshot, BlockState state) {
@@ -157,16 +133,10 @@ public final class BlockContainerRemovalMonitor {
         return !state.isAir() && state.hasBlockEntity();
     }
 
-    private void forget(ContainerId id) {
-        Observation previous = observations.remove(id);
-        if (previous != null) previous.valid.set(false);
-    }
-
-    private void queueRemoval(InventorySnapshot snapshot, Observation observation) {
+    private void queueRemoval(InventorySnapshot snapshot, RemovalEvidence.Confirmation confirmation) {
         ContainerId containerId = snapshot.container().id();
-        observation.queued = true;
-        storage.removeCurrentScopeContainer(snapshot, observation.valid::get).whenComplete((removed, failure) -> {
-            observation.queued = false;
+        storage.removeCurrentScopeContainer(snapshot, confirmation).whenComplete((removed, failure) -> {
+            confirmation.finished();
             if (failure != null) {
                 LOGGER.warn("Failed to remove destroyed indexed container {}", containerId, failure);
             } else if (Boolean.TRUE.equals(removed)) {
@@ -176,13 +146,4 @@ public final class BlockContainerRemovalMonitor {
         });
     }
 
-    private static final class Observation {
-        final LevelChunk chunk;
-        final String expectedBlock;
-        final AtomicBoolean valid = new AtomicBoolean(true);
-        BlockState missingState;
-        long missingSince;
-        volatile boolean queued;
-        Observation(LevelChunk chunk, String expectedBlock) { this.chunk = chunk; this.expectedBlock = expectedBlock; }
-    }
 }

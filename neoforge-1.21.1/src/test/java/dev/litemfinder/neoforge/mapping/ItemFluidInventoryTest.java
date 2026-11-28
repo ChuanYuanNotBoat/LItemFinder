@@ -51,18 +51,17 @@ class ItemFluidInventoryTest {
         player.setItem(0, net.minecraft.world.item.ItemStack.EMPTY);
         assertEquals(500, FluidOverview.from(ContainerOverview.from(List.of(snapshot(player, List.of(), 2)))).rows().getFirst().amount());
     }
-    @Test void failedReadPreservesMovedItemButRemovalClearsItsFluid() {
+    @Test void failedReadPreservesTheSameSlotButAnUnidentifiedMoveDoesNotInheritItsFluid() {
         Inventory player = new Inventory(null);
         player.setItem(0, new net.minecraft.world.item.ItemStack(Items.BUCKET, 3));
         var previous = snapshot(player, List.of(), 0);
-        player.setItem(3, player.removeItemNoUpdate(0));
         available = false;
         var incoming = ItemFluidSnapshotMetadata.preserveUnavailable(snapshot(player, List.of(), 1), previous);
         var row = FluidOverview.from(ContainerOverview.from(List.of(incoming))).rows().getFirst();
         assertEquals(3000, row.amount());
-        assertEquals(List.of(3), row.sources().getFirst().itemPath());
+        assertEquals(List.of(0), row.sources().getFirst().itemPath());
         assertEquals(Instant.EPOCH, row.sources().getFirst().observedAt());
-        player.setItem(3, net.minecraft.world.item.ItemStack.EMPTY);
+        player.setItem(3, player.removeItemNoUpdate(0));
         var removed = ItemFluidSnapshotMetadata.preserveUnavailable(snapshot(player, List.of(), 2), incoming);
         assertTrue(FluidOverview.from(ContainerOverview.from(List.of(removed))).rows().isEmpty());
     }

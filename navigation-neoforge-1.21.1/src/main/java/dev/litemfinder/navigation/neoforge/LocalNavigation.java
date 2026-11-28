@@ -35,6 +35,7 @@ public final class LocalNavigation implements AutoCloseable {
         Thread thread=new Thread(task,"litemnavigation-search");thread.setDaemon(true);return thread;
     },new ThreadPoolExecutor.DiscardOldestPolicy());
     private final AtomicLong revision=new AtomicLong();
+    private final ChunkCollisionCache terrain = new ChunkCollisionCache();
     private Job job;
     private ClientLevel level;
     private Map<BlockPos,CollisionWalking.Cell> watched=Map.of();
@@ -74,7 +75,6 @@ public final class LocalNavigation implements AutoCloseable {
     private void begin(Waypoint origin,List<Waypoint> stops,boolean blockTargets,CompletableFuture<Result> future) {
         if(closed) {future.complete(new Result(NavigationResult.Status.UNKNOWN,List.of(),Reason.WORLD_CHANGED,revision()));return;}
         if(job!=null) {job.legs.clear();finish(job,Reason.WORLD_CHANGED);}
-        watched=Map.of();checking=Collections.emptyIterator();
         if(game.level==null||game.player==null||!NavigationScopes.current(game).filter(origin.scope()::equals).isPresent()) {
             future.complete(new Result(NavigationResult.Status.UNKNOWN,List.of(),Reason.NO_WORLD,revision()));return;
         }
@@ -85,7 +85,11 @@ public final class LocalNavigation implements AutoCloseable {
         if(game.player.getAbilities().flying||game.player.isInWater()||game.player.isInLava()) {
             future.complete(new Result(NavigationResult.Status.UNKNOWN,List.of(),Reason.UNSUPPORTED,revision()));return;
         }
-        if(level!=null&&level!=game.level)revision.incrementAndGet();
+        if(level!=game.level) {
+            if (level != null) revision.incrementAndGet();
+            terrain.clear();
+            clearWatch();
+        }
         level=game.level;
         var profile=profile();
         if(profile==null) {future.complete(new Result(NavigationResult.Status.UNKNOWN,List.of(),Reason.UNSUPPORTED,revision()));return;}
@@ -108,19 +112,28 @@ public final class LocalNavigation implements AutoCloseable {
         Waypoint target=current.stops.get(current.index);
         if(!start.dimension().equals(target.dimension())) {finish(current,Reason.OTHER_DIMENSION);return;}
         current.start=start;current.target=target;current.graph=new PassabilityCache(MAX_NODES*6);
-        current.view=view(current.world,current.origin);
+        current.view=view(current.world,current.origin,terrain);
         current.walking=new CollisionWalking(current.view,current.profile);
-        current.open=new PriorityQueue<>(Comparator.comparingDouble((Waypoint point)->point.distanceTo(target))
-                .thenComparingDouble(Waypoint::x).thenComparingDouble(Waypoint::y).thenComparingDouble(Waypoint::z));
-        current.seen=new HashSet<>();current.expanded=new HashSet<>();current.proofs=new HashMap<>();
+        current.open = new PriorityQueue<>(Comparator.comparingDouble(Frontier::score)
+                .thenComparingDouble(Frontier::remaining)
+                .thenComparingDouble(node -> node.point().x()).thenComparingDouble(node -> node.point().y())
+                .thenComparingDouble(node -> node.point().z()));
+        current.costs = new HashMap<>();
+        current.expanded=new HashSet<>();current.proofs=new HashMap<>();
         current.goals=new HashSet<>();current.searching=false;current.seeding=true;
     }
 
     public void tick() {
-        if(level!=null&&level!=game.level) {invalidate();level=game.level;}
+        if(level!=null&&level!=game.level) {resetWorld();level=game.level;}
         long deadline=System.nanoTime()+2_000_000;
         if(job==null) {checkPublished(deadline);return;}
         Job current=job;
+        checkPublished(deadline - 1_700_000);
+        if (job != current) return;
+        if (current.future.isCancelled()) {
+            job = null;
+            return;
+        }
         if(current.world!=game.level||game.player==null||!Objects.equals(current.profile,profile())) {invalidate();return;}
         if(++current.ticks>captureTicks&&!current.verifying&&!current.searching) {
             if(!current.seeding) {current.finishReason=Reason.BUDGET;search(current);}else finish(current,Reason.BUDGET);
@@ -142,24 +155,35 @@ public final class LocalNavigation implements AutoCloseable {
                 current.seed=seed.orElseThrow();current.graph.observe(current.start,Instant.now());
                 if(!current.start.equals(current.seed))current.graph.observeDirectedConnection(current.start,current.seed,
                         current.start.distanceTo(current.seed),Instant.now());
-                current.open.add(current.seed);current.seen.add(current.seed);
+                enqueue(current, current.seed, current.start.distanceTo(current.seed));
                 current.proofs.put(current.start,current.view.tracked());current.seeding=false;
             }
             for(int count=0;count<8&&!current.open.isEmpty()&&System.nanoTime()<deadline;count++) {
-                Waypoint point=current.open.remove();
-                if(!current.expanded.add(point))continue;
+                var frontier = current.open.remove();
+                Waypoint point = frontier.point();
+                if (frontier.cost() > current.costs.get(point) || !current.expanded.add(point)) continue;
                 current.graph.observe(point,Instant.now());
                 current.view.beginTracking();
                 if(goal(current,point))current.goals.add(point);
                 for(var move:current.walking.neighbors(point)) {
                     current.graph.observeDirectedConnection(point,move.destination(),move.effectiveMeters(),Instant.now());
-                    if(current.seen.size()<MAX_NODES*4&&current.seen.add(move.destination()))current.open.add(move.destination());
+                    double cost = frontier.cost() + move.effectiveMeters();
+                    if (cost < current.costs.getOrDefault(move.destination(), Double.POSITIVE_INFINITY)
+                            && (current.costs.containsKey(move.destination()) || current.costs.size() < MAX_NODES * 4)) {
+                        enqueue(current, move.destination(), cost);
+                    }
                 }
                 current.proofs.put(point,current.view.tracked());
                 if(!current.goals.isEmpty()||current.expanded.size()>=MAX_NODES)break;
             }
             if(!current.goals.isEmpty()||current.open.isEmpty()||current.expanded.size()>=MAX_NODES) search(current);
         } catch(RuntimeException|LinkageError optionalWorldFailure) {finish(current,Reason.UNOBSERVED);}
+    }
+
+    private static void enqueue(Job current, Waypoint point, double cost) {
+        double radius = current.blockTargets ? 2.25 : .8;
+        current.costs.put(point, cost);
+        current.open.add(new Frontier(point, cost, Math.max(0, point.distanceTo(current.target) - radius)));
     }
 
     private boolean goal(Job current,Waypoint point) {
@@ -183,7 +207,7 @@ public final class LocalNavigation implements AutoCloseable {
         var walker=new TravelerProfile(Set.of(TravelMode.WALK),Map.of(TravelMode.WALK,4.317),Set.of());
         CompletableFuture.supplyAsync(()->new WalkAStar(snapshot).findAny(start,goals,hint,walker,
                 Instant.now(),Duration.ofSeconds(30),MAX_NODES),worker).whenComplete((path,failure)->game.execute(()->{
-            if(job!=current||current.world!=game.level||current.revision!=revision())return;
+            if(job!=current||current.future.isCancelled()||current.world!=game.level||current.revision!=revision())return;
             if(failure!=null||path.points().isEmpty()) {finish(current,Reason.UNOBSERVED);return;}
             current.legs.add(path);
             Set<BlockPos> positions=new HashSet<>();
@@ -225,16 +249,33 @@ public final class LocalNavigation implements AutoCloseable {
     }
 
     private LoadedCollisionView view(ClientLevel world,Waypoint origin) {
+        return view(world, origin, null);
+    }
+
+    private LoadedCollisionView view(ClientLevel world, Waypoint origin, ChunkCollisionCache shared) {
         return new LoadedCollisionView(world,pos->!world.isOutsideBuildHeight(pos)
                 &&(origin==null||(Math.abs(pos.getX()-origin.x())<=96&&Math.abs(pos.getZ()-origin.z())<=96
                 &&Math.abs(pos.getY()-origin.y())<=32))
                 &&world.getWorldBorder().getMinX()<=pos.getX()&&world.getWorldBorder().getMaxX()>=pos.getX()+1
                 &&world.getWorldBorder().getMinZ()<=pos.getZ()&&world.getWorldBorder().getMaxZ()>=pos.getZ()+1
-                &&world.getChunkSource().getChunk(pos.getX()>>4,pos.getZ()>>4,ChunkStatus.FULL,false)!=null,MAX_CELLS);
+                &&world.getChunkSource().getChunk(pos.getX()>>4,pos.getZ()>>4,ChunkStatus.FULL,false)!=null,MAX_CELLS,shared);
+    }
+
+    public void resetWorld() {
+        terrain.clear();
+        invalidate();
+    }
+
+    private void clearWatch() {
+        watched = Map.of();
+        checking = Collections.emptyIterator();
+        watchReader = null;
+        watchedProfile = null;
     }
 
     public void invalidate() {
-        revision.incrementAndGet();watched=Map.of();checking=Collections.emptyIterator();
+        revision.incrementAndGet();
+        clearWatch();
         if(job!=null) {job.legs.clear();finish(job,Reason.WORLD_CHANGED);}
     }
     private void finish(Job current,Reason reason) {
@@ -248,7 +289,11 @@ public final class LocalNavigation implements AutoCloseable {
                 current.verified&&!current.legs.isEmpty()?current.index:0,
                 current.verified&&!current.legs.isEmpty()?Optional.of(Instant.now()):Optional.empty()));
     }
-    @Override public void close() {closed=true;invalidate();worker.shutdownNow();}
+    @Override public void close() {closed=true;resetWorld();worker.shutdownNow();}
+
+    private record Frontier(Waypoint point, double cost, double remaining) {
+        double score() { return cost + remaining; }
+    }
 
     private static final class Job {
         final Waypoint origin;final List<Waypoint> stops;final CompletableFuture<Result> future;
@@ -258,7 +303,7 @@ public final class LocalNavigation implements AutoCloseable {
         int index,ticks,verifyTicks;boolean seeding,searching,verifying,incomplete,verified;
         Reason finishReason=Reason.NONE;
         Waypoint start,seed,target;PassabilityCache graph;LoadedCollisionView view,validationReader;CollisionWalking walking;
-        PriorityQueue<Waypoint> open;Set<Waypoint> seen,expanded,goals;Map<Waypoint,Set<BlockPos>> proofs;
+        PriorityQueue<Frontier> open;Map<Waypoint,Double> costs;Set<Waypoint> expanded,goals;Map<Waypoint,Set<BlockPos>> proofs;
         Iterator<Map.Entry<BlockPos,CollisionWalking.Cell>> verification;
         Job(Waypoint origin,List<Waypoint> stops,boolean blockTargets,CompletableFuture<Result> future,CollisionWalking.Profile profile,ClientLevel world,long revision) {
             this.origin=origin;this.stops=stops;this.blockTargets=blockTargets;this.future=future;this.profile=profile;this.world=world;this.revision=revision;

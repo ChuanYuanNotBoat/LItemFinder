@@ -7,8 +7,12 @@
 | 职责 | 位置 |
 | --- | --- |
 | 观测完整性、可见槽位覆盖、旧页保留、过期更新拒绝 | `core.snapshot.InventoryObservation`、`SnapshotMerger` |
+| 同一次载入中先见到容器、持续变化、撤销删除证据 | `core.snapshot.RemovalEvidence`；Loader 提供不透明的载入身份和原生观测 |
+| 按 scope 串行写入、删除前保存副本、证据失效时保留记录 | `core.persistence.SnapshotStorageCoordinator`；Loader 注入来源身份判断及仓库工厂 |
 | 同槽同身份容器读取不可用时递归保留旧内容、确认清空后替换 | `core.snapshot.NestedInventoryObservation`；Loader 提供读取状态与不透明稳定身份 |
 | 物品内液体、独立储罐、数量/容量/时间、持久化字段协议 | `core.snapshot.FluidSnapshotMetadata`、`ItemFluidSnapshotMetadata` |
+| 能源读数、容量、时间及根/载体投影 | `core.snapshot.EnergySnapshotMetadata`、`core.view.EnergyOverview`，Loader 提供 FE 读数 |
+| 可信共享嵌套身份、搜索去重及历史槽位 | `core.view.SharedNestedStorage`、`core.snapshot.NestedInventoryObservation` |
 | 物品身份与液体身份、嵌套路径、世界/逻辑位置 | `core.model` |
 | 世界/服务器身份归一化与隐私 scope 哈希协议 | `core.model.WorldScopeId`；Loader 负责取得原始存档/连接身份 |
 | 容器分组、液体汇总、按根/路径筛选、地图停靠点、体积单位 | `core.view` |
@@ -19,7 +23,8 @@
 | 已加载对象的读取、客户端同步状态、原生组件编解码 | 当前 Loader 的 `capture`、`mapping` |
 | Sophisticated、TFC、Jade 等模组的可选 API/反射 | 当前 Loader 的 `compat` |
 | 兼容插件发现、版本条件、原生类型分发与故障隔离 | 当前 Loader 的 `compat.InventoryPluginLoader`、`capture.TypedInventoryAdapterRegistry` |
-| 搜索框、切换按钮、列表组件、图标/纹理、地图绘制 | 当前 Loader 的 `client.gui` |
+| 搜索框、切换按钮、列表组件、内容页和地图交互 | `client-ui`，随各个 Loader 编译 |
+| 原生流体纹理、地图玩家图标、背景、滚轮事件和客户端配置 | 各 Loader 的 `client.gui` 实现 |
 | 可选 provider 投影、异步请求生命周期、玩家渲染插值与 2D/3D 路线绘制 | 当前 Loader 的 `client.gui.map.RoutePresentation`、`ContainerMapScreen` |
 | 数值碰撞面、身体通行规则、已知连接图、搜索与路径压缩 | `navigation-core`，不含 Minecraft 对象 |
 | 已加载区块、原生碰撞/危险读取、分帧采样、结果复核和可选库存桥接 | `navigation-neoforge-1.21.1` |
@@ -52,8 +57,9 @@ JSON、NBT 或游戏组件。未知容量与空液体是不同状态。物品液
 ## 界面边界
 
 物品与液体共用宿主页面的标题、搜索框、地图与设置，切换下半部分列表。`FluidInventoryPanel`
-只负责绘制与输入，汇总、根容器和嵌套路径筛选调用 Core。两种列表共用 `InventoryListStyle`，液体
+只负责绘制与输入，汇总、根容器和嵌套路径筛选调用 Core。物品与液体列表共用 `InventoryListStyle`，液体
 不用独立页面或来源列表。地图从 Core 的按根液体投影获得容器内容和停靠点，再由 Loader 绘制。
+共享总览的能源页按来源查询 Core 投影，并显示读数时效和位置。
 
 ## 验证
 

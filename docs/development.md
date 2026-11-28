@@ -9,6 +9,8 @@
 | `core` | 通用模型、观测合并、索引、搜索、容器/液体投影与规划 |
 | `storage-sqlite` | 基于 Core 接口的 SQLite 持久化 |
 | `neoforge-1.21.1` | Minecraft/NeoForge 数据采集、原生纹理与界面 |
+| `forge-1.20.1` | Minecraft 1.20.1 / Forge 47.4.0 客户端采集与查询，复用 Core 和 SQLite |
+| `client-ui` | 两个库存 Loader 共用的屏幕、交互和语言资源，随各自 Loader 编译 |
 | `navigation-core` | 纯 Java 碰撞步行、路径搜索和交通/准备任务原型；不打入库存安装 JAR |
 | `navigation-neoforge-1.21.1` | 可选只读步行导航 Mod，负责世界观测、失效和库存桥接；独立/联装启动探针通过，世界内路线待验收 |
 
@@ -26,6 +28,11 @@ Windows：
 
 macOS / Linux 使用 `./gradlew`。`check` 包含模块检查、自动化测试、Core 导入边界检查与安装
 JAR 内容校验。安装 JAR 位于 `neoforge-1.21.1/build/libs/`，不要将 `-sources.jar` 用于安装。
+
+Forge 1.20.1 成品用 `./gradlew :forge-1.20.1:build`，安装
+`forge-1.20.1/build/libs/` 下的 `litemfinder-forge-1.20.1-<版本>.jar`。
+ForgeGradle 的构建工具需要 Java 25，Forge 适配层用 JDK 17 编译，成品及其共享库存库面向 Java 17。
+首次准备 1.20.1 游戏依赖时，Forge 的工具也会查找或下载 JDK 8。
 
 `check` 同时校验库存 JAR 不含导航、导航 JAR 仅内嵌 Core/navigation-core 且清单路径存在。
 CI 分别执行库存模块链路和可选导航模块链路。两种成品的构建检查与实际游戏验收分别记录。

@@ -59,6 +59,12 @@ public final class NestedContainerMapper {
             HolderLookup.Provider registries,
             Instant capturedAt
     ) {
+        return map(outerStack, mappedOuter, root, slotPath, registries, capturedAt, contentsReader.sample(registries));
+    }
+
+    Optional<InventorySnapshot> map(ItemStack outerStack, MappedItemStack mappedOuter, ContainerRecord root,
+            List<Integer> slotPath, HolderLookup.Provider registries, Instant capturedAt,
+            NestedItemContentsReader.Sample sample) {
         Objects.requireNonNull(outerStack, "outerStack must not be null");
         Objects.requireNonNull(mappedOuter, "mappedOuter must not be null");
         Objects.requireNonNull(root, "root must not be null");
@@ -69,7 +75,7 @@ public final class NestedContainerMapper {
             return Optional.empty();
         }
 
-        Optional<NestedItemContents> resolved = contentsReader.read(outerStack, registries);
+        Optional<NestedItemContents> resolved = sample.items(outerStack).value();
         if (resolved.isEmpty()) {
             return Optional.empty();
         }
@@ -77,7 +83,6 @@ public final class NestedContainerMapper {
 
         int slotCount = contents.slotCount();
         List<SlotSnapshot> occupied = new ArrayList<>();
-        boolean truncated = false;
         for (var entry : contents.stacks().entrySet()) {
             int nestedSlot = entry.getKey();
             ItemStack nestedStack = entry.getValue();
@@ -91,10 +96,7 @@ public final class NestedContainerMapper {
             List<Integer> childPath = append(slotPath, nestedSlot);
             Optional<InventorySnapshot> child = Optional.empty();
             if (slotPath.size() < maxDepth) {
-                child = map(nestedStack, mappedStack, root, childPath, registries, capturedAt);
-            } else if (contentsReader.read(nestedStack, registries)
-                    .filter(nested -> !nested.stacks().isEmpty()).isPresent()) {
-                truncated = true;
+                child = map(nestedStack, mappedStack, root, childPath, registries, capturedAt, sample);
             }
 
             occupied.add(child
@@ -107,10 +109,16 @@ public final class NestedContainerMapper {
         metadata.put("nestedDepth", Integer.toString(slotPath.size()));
         metadata.put("nestedPath", pathText(slotPath));
         metadata.putAll(contentsReader.previewMetadata(outerStack));
-        contentsReader.markUnavailable(metadata, contents.stacks(), registries);
-        ItemFluidInventoryMetadata.capture(metadata, contents.stacks(), contentsReader, registries, capturedAt);
-        if (truncated) {
-            metadata.put("nestedTruncated", "max_depth");
+        sample.identity(outerStack).ifPresent(identity -> metadata.put(
+                dev.litemfinder.core.view.SharedNestedStorage.IDENTITY, identity));
+        markUnavailable(metadata, contents.stacks(), sample, slotPath.size() == maxDepth);
+        ItemResourceMetadata.capture(metadata, contents.stacks(), sample, registries, capturedAt);
+        if (!contents.observedEmptySlots()) {
+            metadata.put(dev.litemfinder.core.snapshot.NestedInventoryObservation.POSITIVE_ONLY, "true");
+        }
+        if (contents.coveredSlots() < slotCount) {
+            metadata.put(dev.litemfinder.core.snapshot.NestedInventoryObservation.COVERED_PREFIX,
+                    Integer.toString(contents.coveredSlots()));
         }
         ContainerRecord nestedContainer = new ContainerRecord(
                 nestedId,
@@ -119,6 +127,22 @@ public final class NestedContainerMapper {
                 metadata
         );
         return Optional.of(new InventorySnapshot(nestedContainer, slotCount, capturedAt, occupied));
+    }
+
+    static void markUnavailable(Map<String, String> metadata, Map<Integer, ItemStack> stacks,
+                                NestedItemContentsReader.Sample sample, boolean atDepthLimit) {
+        var unavailable = new ArrayList<String>();
+        stacks.forEach((slot, stack) -> {
+            if (stack.isEmpty()) return;
+            if (atDepthLimit || sample.items(stack).state()
+                    == dev.litemfinder.neoforge.api.inventory.InventoryReadResult.State.UNAVAILABLE) {
+                unavailable.add(Integer.toString(slot));
+            }
+            sample.identity(stack).ifPresent(identity -> metadata.put(
+                    dev.litemfinder.core.snapshot.NestedInventoryObservation.IDENTITY_PREFIX + slot, identity));
+        });
+        if (!unavailable.isEmpty()) metadata.put(dev.litemfinder.core.snapshot.NestedInventoryObservation.UNAVAILABLE,
+                String.join(",", unavailable));
     }
 
     private static List<Integer> append(List<Integer> path, int slot) {

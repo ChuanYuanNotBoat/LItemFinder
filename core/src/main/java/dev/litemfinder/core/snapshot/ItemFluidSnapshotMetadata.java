@@ -58,13 +58,31 @@ public final class ItemFluidSnapshotMetadata {
         var known = read(incoming.container().metadata());
         var old = read(previous.container().metadata());
         var unavailable = unavailable(incoming.container().metadata());
+        var currentSlots = incoming.slots().stream().collect(java.util.stream.Collectors.toMap(
+                dev.litemfinder.core.model.SlotSnapshot::slot, java.util.function.Function.identity()));
+        var previousSlots = previous.slots().stream().collect(java.util.stream.Collectors.toMap(
+                dev.litemfinder.core.model.SlotSnapshot::slot, java.util.function.Function.identity()));
         for (int slot : unavailable) {
-            var current = incoming.slots().stream().filter(item -> item.slot() == slot).findFirst();
-            if (current.isEmpty()) continue;
-            // Only an unambiguous exact item identity can inherit an unavailable reading after a move.
-            var candidates = previous.slots().stream().filter(item -> item.stack().item().equals(current.orElseThrow().stack().item())
-                    && old.containsKey(item.slot())).toList();
-            if (candidates.size() == 1) known.put(slot, old.get(candidates.getFirst().slot()));
+            var current = currentSlots.get(slot);
+            if (current == null) continue;
+            String id = incoming.container().metadata().get(NestedInventoryObservation.IDENTITY_PREFIX + slot);
+            var sameSlot = previousSlots.get(slot);
+            String previousId = previous.container().metadata().get(NestedInventoryObservation.IDENTITY_PREFIX + slot);
+            if (sameSlot != null && sameSlot.stack().equals(current.stack()) && (id == null || id.equals(previousId))
+                    && old.containsKey(slot)) {
+                known.put(slot, old.get(slot));
+                continue;
+            }
+            if (id == null) continue;
+            long occurrences = currentSlots.keySet().stream().filter(candidate ->
+                    id.equals(incoming.container().metadata().get(NestedInventoryObservation.IDENTITY_PREFIX + candidate))).count();
+            if (occurrences != 1) continue;
+            previousSlots.values().stream().filter(candidate -> old.containsKey(candidate.slot())
+                    && id.equals(previous.container().metadata().get(NestedInventoryObservation.IDENTITY_PREFIX + candidate.slot()))
+                    && candidate.stack().item().itemId().equals(current.stack().item().itemId())
+                    && candidate.stack().count() == current.stack().count())
+                    .max(java.util.Comparator.comparing(candidate -> old.get(candidate.slot()).observedAt()))
+                    .ifPresent(candidate -> known.put(slot, old.get(candidate.slot())));
         }
         Map<String, String> metadata = new TreeMap<>(incoming.container().metadata());
         write(metadata, known, unavailable);

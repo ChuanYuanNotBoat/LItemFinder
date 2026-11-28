@@ -8,15 +8,21 @@ public final class DebouncedCapture<T> {
 
     private final int openDelayTicks;
     private final int debounceTicks;
+    private final int maxChangeTicks;
 
     private boolean open;
     private boolean emitted;
     private int ticksSinceOpen;
     private int stableTicks;
+    private int ticksSinceEmission;
     private T candidate;
     private T lastEmitted;
 
     public DebouncedCapture(int openDelayTicks, int debounceTicks) {
+        this(openDelayTicks, debounceTicks, Integer.MAX_VALUE);
+    }
+
+    public DebouncedCapture(int openDelayTicks, int debounceTicks, int maxChangeTicks) {
         if (openDelayTicks < 1) {
             throw new IllegalArgumentException("openDelayTicks must be at least 1");
         }
@@ -25,6 +31,7 @@ public final class DebouncedCapture<T> {
         }
         this.openDelayTicks = openDelayTicks;
         this.debounceTicks = debounceTicks;
+        this.maxChangeTicks = maxChangeTicks;
     }
 
     public void opened(T initialFingerprint) {
@@ -32,6 +39,7 @@ public final class DebouncedCapture<T> {
         lastEmitted = null;
         ticksSinceOpen = 0;
         stableTicks = 0;
+        ticksSinceEmission = 0;
         emitted = false;
         open = true;
     }
@@ -40,11 +48,12 @@ public final class DebouncedCapture<T> {
         ensureOpen();
         observe(fingerprint);
         ticksSinceOpen++;
+        if (ticksSinceEmission < maxChangeTicks) ticksSinceEmission++;
 
         if (!emitted && ticksSinceOpen >= openDelayTicks) {
             return emit();
         }
-        if (emitted && !Objects.equals(candidate, lastEmitted) && stableTicks >= debounceTicks) {
+        if (emitted && !Objects.equals(candidate, lastEmitted) && (stableTicks >= debounceTicks || ticksSinceEmission >= maxChangeTicks)) {
             return emit();
         }
         return Optional.empty();
@@ -77,6 +86,7 @@ public final class DebouncedCapture<T> {
     private Optional<T> emit() {
         lastEmitted = candidate;
         emitted = true;
+        ticksSinceEmission = 0;
         return Optional.of(candidate);
     }
 

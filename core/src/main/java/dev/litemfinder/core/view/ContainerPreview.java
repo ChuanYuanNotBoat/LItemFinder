@@ -10,7 +10,10 @@ public final class ContainerPreview {
     public record Entry(ItemKey item, long count) { }
     public static List<Entry> aggregate(InventorySnapshot snapshot) {
         Map<ItemKey, Long> amounts = new TreeMap<>();
-        new SnapshotFlattener().flatten(snapshot).forEach(entry -> amounts.merge(entry.stack().item(), entry.stack().count(), Math::addExact));
+        var suppressed = SharedNestedStorage.suppressed(ContainerOverview.from(List.of(snapshot)));
+        new SnapshotFlattener().flatten(snapshot).stream()
+                .filter(entry -> entry.path().hops().stream().noneMatch(hop -> suppressed.contains(hop.container())))
+                .forEach(entry -> amounts.merge(entry.stack().item(), entry.stack().count(), Math::addExact));
         return amounts.entrySet().stream().map(entry -> new Entry(entry.getKey(), entry.getValue()))
                 .sorted(Comparator.comparingLong(Entry::count).reversed().thenComparing(Entry::item)).toList();
     }

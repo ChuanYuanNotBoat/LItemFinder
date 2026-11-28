@@ -14,7 +14,7 @@ public final class SnapshotMerger {
     private SnapshotMerger() { }
 
     public static Optional<InventorySnapshot> merge(InventorySnapshot previous, InventoryObservation observation) {
-        var visible = observation.snapshot();
+        var visible = NestedInventoryObservation.retainUnavailable(observation.snapshot(), previous);
         boolean complete = observation.complete();
         var covered = observation.coveredSlots();
         if (previous != null && !previous.container().id().equals(visible.container().id())) throw new IllegalArgumentException("root mismatch");
@@ -27,11 +27,16 @@ public final class SnapshotMerger {
             metadata.putAll(previous.container().metadata());
         }
         metadata.remove(NestedInventoryObservation.UNAVAILABLE);
+        metadata.remove(NestedInventoryObservation.RETAINED);
+        metadata.remove(NestedInventoryObservation.COVERED_PREFIX);
+        metadata.remove(NestedInventoryObservation.POSITIVE_ONLY);
+        metadata.remove(NestedInventoryObservation.RETAINED_SLOTS);
         if (complete) metadata.keySet().removeIf(key -> key.startsWith(NestedInventoryObservation.IDENTITY_PREFIX));
         else covered.forEach(slot -> metadata.remove(NestedInventoryObservation.IDENTITY_PREFIX + slot));
         metadata.putAll(visible.container().metadata());
         mergeFluids(metadata, previous, visible, complete);
         ItemFluidSnapshotMetadata.mergeVisible(metadata, previous, observation);
+        EnergySnapshotMetadata.merge(metadata, previous, visible, covered, complete);
         if (complete) slots.clear(); else covered.forEach(slots::remove);
         visible.slots().forEach(slot -> slots.put(slot.slot(), slot));
         slots.keySet().removeIf(slot -> slot >= capacity);
@@ -43,6 +48,11 @@ public final class SnapshotMerger {
             metadata.remove("recoveryCapacityUnknown");
             metadata.remove("recoverySource");
         } else {
+            if (visible.container().metadata().containsKey(NestedInventoryObservation.POSITIVE_ONLY)) {
+                String historical = slots.keySet().stream().filter(slot -> !covered.contains(slot))
+                        .map(String::valueOf).collect(Collectors.joining(",", ",", ","));
+                metadata.put(NestedInventoryObservation.RETAINED_SLOTS, historical);
+            }
             Set<Integer> observed = new TreeSet<>(covered);
             if (previous != null) {
                 if (!previous.container().metadata().containsKey("captureCoverage")) {
@@ -60,7 +70,9 @@ public final class SnapshotMerger {
         }
         Instant time = !complete && previous != null ? previous.capturedAt() : visible.capturedAt();
         var root = visible.container();
-        return Optional.of(new InventorySnapshot(new ContainerRecord(root.id(), root.type(), root.location(), metadata),
+        var type = previous != null && !complete && capacity > 0 && visible.slotCount() == 0
+                ? previous.container().type() : root.type();
+        return Optional.of(new InventorySnapshot(new ContainerRecord(root.id(), type, root.location(), metadata),
                 capacity, time, List.copyOf(slots.values())));
     }
 
@@ -92,7 +104,13 @@ public final class SnapshotMerger {
         var retained = NestedInventoryObservation.retainUnavailable(incoming, previous);
         retained = FluidSnapshotMetadata.preserveUnavailable(retained, previous);
         retained = retainNetwork(retained, previous);
-        return ItemFluidSnapshotMetadata.preserveUnavailable(retained, previous);
+        retained = ItemFluidSnapshotMetadata.preserveUnavailable(retained, previous);
+        if (previous == null) return retained;
+        var root = retained.container();
+        var metadata = new TreeMap<>(root.metadata());
+        EnergySnapshotMetadata.merge(metadata, previous, retained, Set.of(), true);
+        return new InventorySnapshot(new ContainerRecord(root.id(), root.type(), root.location(), metadata),
+                retained.slotCount(), retained.capturedAt(), retained.slots());
     }
 
     public static InventorySnapshot retainNetwork(InventorySnapshot incoming, InventorySnapshot previous) {

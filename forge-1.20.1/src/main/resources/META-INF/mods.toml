@@ -1,0 +1,26 @@
+modLoader="javafml"
+loaderVersion="[47,)"
+license="GPL-3.0"
+
+[[mods]]
+modId="litemfinder"
+version="${mod_version}"
+displayName="LItem Finder (beta)"
+logoFile="litemfinder-logo.png"
+logoBlur=false
+displayTest="IGNORE_ALL_VERSION"
+description='Client-side container indexing and item location for Minecraft.'
+
+[[dependencies.litemfinder]]
+modId="forge"
+mandatory=true
+versionRange="[${forge_version},48)"
+ordering="NONE"
+side="CLIENT"
+
+[[dependencies.litemfinder]]
+modId="minecraft"
+mandatory=true
+versionRange="[1.20.1]"
+ordering="NONE"
+side="CLIENT"

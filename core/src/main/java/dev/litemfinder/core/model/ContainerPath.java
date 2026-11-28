@@ -23,7 +23,7 @@ public record ContainerPath(ContainerId root, List<Hop> hops) {
     }
 
     public ContainerId leaf() {
-        return hops.isEmpty() ? root : hops.getLast().container();
+        return hops.isEmpty() ? root : hops.get(hops.size() - 1).container();
     }
 
     /** A nested container reached through one slot in its parent container. */

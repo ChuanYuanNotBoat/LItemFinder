@@ -39,6 +39,12 @@ final class InventoryPluginContext implements InventoryPluginRegistration, AutoC
         registrations.add(FluidInventoryAdapters.register(id, type, priority, reader));
     }
 
+    @Override public void itemContents(ResourceLocation id, int priority, Function<net.minecraft.world.item.ItemStack,
+            InventoryReadResult<dev.litemfinder.neoforge.mapping.NestedItemContents>> reader) {
+        checkOpen();
+        registrations.add(dev.litemfinder.neoforge.mapping.NestedItemContentsReader.register(id, priority, reader));
+    }
+
     @Override public void equipment(EquipmentInventorySource source) {
         checkOpen();
         registrations.add(EquipmentInventorySources.register(source));

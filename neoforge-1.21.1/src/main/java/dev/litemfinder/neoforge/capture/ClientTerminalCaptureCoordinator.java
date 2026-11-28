@@ -51,14 +51,17 @@ public final class ClientTerminalCaptureCoordinator {
         try {
             var view = active.adapter().read(active.menu());
             if (view.isEmpty()) return;
-            String signature = signature(view.orElseThrow());
+            var terminal = view.orElseThrow();
+            var observations = mapper.observe(terminal.windows(), active.registries());
+            String signature = signature(terminal, observations);
             if (signature.equals(last) && !retry) return;
             retry = false;
             Instant now = Instant.now();
-            for (var window : view.orElseThrow().windows()) {
+            for (int i = 0; i < terminal.windows().size(); i++) {
+                var window = terminal.windows().get(i);
                 if (!window.identity().container().location().scope().equals(active.scope())) continue;
                 if (!window.complete() && window.slots().isEmpty() && window.fluids().isEmpty()) continue;
-                var snapshot = mapper.map(view.orElseThrow(), window, active.registries(), now);
+                var snapshot = mapper.map(terminal, window, active.registries(), now, observations.get(i).contents());
                 storage.submitPartial(snapshot, window.slots().keySet(), window.complete()).thenAccept(accepted -> {
                     if (!accepted) retry = true;
                 }).exceptionally(failure -> {
@@ -74,12 +77,21 @@ public final class ClientTerminalCaptureCoordinator {
     }
 
     static String signature(StorageTerminalView view) {
+        return signature(view, java.util.List.of());
+    }
+
+    private static String signature(StorageTerminalView view, java.util.List<MenuFingerprintCalculator.Observation> observations) {
         StringBuilder signature = new StringBuilder(view.networkId()).append('|').append(view.viewKey()).append('|').append(view.name());
-        for (var window : view.windows()) {
+        for (int i = 0; i < view.windows().size(); i++) {
+            var window = view.windows().get(i);
             signature.append('|').append(window.identity().container().id()).append(':').append(window.slotCount())
                     .append(':').append(window.complete());
-            window.slots().forEach((slot, stack) -> signature.append(':').append(slot).append('=')
-                    .append(ItemStack.hashItemAndComponents(stack)).append('/').append(stack.getCount()));
+            if (observations.isEmpty()) {
+                window.slots().forEach((slot, stack) -> signature.append(':').append(slot).append('=')
+                        .append(ItemStack.hashItemAndComponents(stack)).append('/').append(stack.getCount()));
+            } else {
+                signature.append(':').append(observations.get(i).fingerprint());
+            }
             window.fluids().ifPresent(fluids -> signature.append("/f=").append(fluids.fingerprint()));
         }
         return signature.toString();

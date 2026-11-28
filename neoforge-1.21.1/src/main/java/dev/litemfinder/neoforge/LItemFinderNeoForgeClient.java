@@ -13,7 +13,10 @@ import dev.litemfinder.neoforge.capture.RecentInteractionTracker;
 import dev.litemfinder.neoforge.capture.VanillaMenuSlotPartitioner;
 import dev.litemfinder.neoforge.client.DefaultItemFinderClientApi;
 import dev.litemfinder.neoforge.client.ItemFinderClientApi;
+import dev.litemfinder.neoforge.client.gui.AimedEnergyHud;
 import dev.litemfinder.neoforge.client.gui.ClientDisplayConfig;
+import dev.litemfinder.neoforge.client.gui.ContainerMapScreen;
+import dev.litemfinder.neoforge.mapping.MinecraftIds;
 import dev.litemfinder.neoforge.client.gui.InventoryOverviewScreen;
 import dev.litemfinder.core.view.AcquisitionDraft;
 import dev.litemfinder.neoforge.command.ClientDebugCommands;
@@ -27,17 +30,26 @@ import dev.litemfinder.neoforge.mapping.NestedItemContentsReader;
 import dev.litemfinder.neoforge.persistence.SnapshotStorageCoordinator;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.KeyMapping;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.Items;
 import net.neoforged.fml.ModContainer;
+import net.neoforged.fml.InterModComms;
 import net.neoforged.fml.config.ModConfig;
 import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.common.Mod;
+import net.neoforged.fml.event.lifecycle.InterModEnqueueEvent;
 import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RegisterClientCommandsEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
+import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent;
+import net.neoforged.neoforge.client.gui.VanillaGuiLayers;
 import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
 import net.neoforged.neoforge.client.event.ScreenEvent;
 import net.neoforged.neoforge.client.settings.KeyConflictContext;
@@ -49,6 +61,7 @@ import org.lwjgl.glfw.GLFW;
 
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.function.BiFunction;
 
 /** NeoForge client entry point. Platform integration is added behind this boundary. */
 @Mod(value = LItemFinderNeoForgeClient.MOD_ID, dist = Dist.CLIENT)
@@ -61,6 +74,13 @@ public final class LItemFinderNeoForgeClient {
             KeyConflictContext.IN_GAME,
             InputConstants.Type.KEYSYM,
             GLFW.GLFW_KEY_O,
+            "key.categories.litemfinder"
+    );
+    private static final KeyMapping FIND_ITEM = new KeyMapping(
+            "key.litemfinder.find_item",
+            KeyConflictContext.IN_GAME,
+            InputConstants.Type.KEYSYM,
+            GLFW.GLFW_KEY_K,
             "key.categories.litemfinder"
     );
     private final CachedItemTagResolver itemTags = new CachedItemTagResolver();
@@ -85,7 +105,7 @@ public final class LItemFinderNeoForgeClient {
         container.registerConfig(ModConfig.Type.CLIENT, ClientDisplayConfig.SPEC);
         storage = new SnapshotStorageCoordinator(FMLPaths.CONFIGDIR.get().resolve("litemfinder/index"));
         clientApi = new DefaultItemFinderClientApi(storage, itemTags, diagnostics);
-        commands = new ClientDebugCommands(clientApi, this::requestOverview, plugins::report);
+        commands = new ClientDebugCommands(clientApi, this::requestOverview, plugins::report, nestedContents);
         interactions = new RecentInteractionTracker(new MinecraftContainerIdentityResolver());
         captures = new ClientMenuCaptureCoordinator(
                 new MinecraftScopeResolver(),
@@ -105,13 +125,15 @@ public final class LItemFinderNeoForgeClient {
         );
         removals = new BlockContainerRemovalMonitor(storage, new MinecraftScopeResolver(), diagnostics);
         blockInventoryCaptures = new ClientBlockInventoryCaptureCoordinator(new MinecraftScopeResolver(),
-                new MinecraftContainerIdentityResolver(), this::storeBlockCapture);
+                new MinecraftContainerIdentityResolver(), new MenuFingerprintCalculator(nestedContents), this::storeBlockCapture);
         terminalCaptures = new dev.litemfinder.neoforge.capture.ClientTerminalCaptureCoordinator(snapshots, storage);
         aimedFluids = new dev.litemfinder.neoforge.capture.ClientFluidInventoryCaptureCoordinator(snapshot ->
                 storage.submitPartial(snapshot, java.util.Set.of(), false));
         modEventBus.addListener(this::registerReloadListeners);
         modEventBus.addListener(this::registerInventoryPlugins);
         modEventBus.addListener(this::registerKeyMappings);
+        modEventBus.addListener(this::registerGuiLayers);
+        modEventBus.addListener(this::publishFactoryLookup);
         NeoForge.EVENT_BUS.addListener(this::onClientLogout);
         NeoForge.EVENT_BUS.addListener(this::onClientTick);
         NeoForge.EVENT_BUS.addListener(this::onRegisterClientCommands);
@@ -130,6 +152,19 @@ public final class LItemFinderNeoForgeClient {
         }
     }
 
+    private void publishFactoryLookup(InterModEnqueueEvent event) {
+        InterModComms.sendTo("factory_observability", "litemfinder:lookup_item_v1",
+                () -> (BiFunction<Screen, ResourceLocation, Boolean>) this::openItemSources);
+    }
+
+    private boolean openItemSources(Screen parent, ResourceLocation item) {
+        var game = Minecraft.getInstance();
+        if (game.player == null || game.level == null || !BuiltInRegistries.ITEM.containsKey(item)) { return false; }
+        openOverviewRequested = false;
+        game.setScreen(ContainerMapScreen.forItem(parent, clientApi, MinecraftIds.toCore(item)));
+        return true;
+    }
+
     private void registerInventoryPlugins(net.neoforged.fml.event.lifecycle.FMLClientSetupEvent event) {
         event.enqueueWork(plugins::loadNeoForge);
     }
@@ -144,6 +179,15 @@ public final class LItemFinderNeoForgeClient {
 
     private void registerKeyMappings(RegisterKeyMappingsEvent event) {
         event.register(OPEN_OVERVIEW);
+        event.register(FIND_ITEM);
+    }
+
+    private void registerGuiLayers(RegisterGuiLayersEvent event) {
+        event.registerAbove(VanillaGuiLayers.CROSSHAIR, ResourceLocation.fromNamespaceAndPath(MOD_ID, "aimed_energy"),
+                (graphics, deltaTracker) -> {
+                    var game = Minecraft.getInstance();
+                    aimedFluids.aimedEnergy(game).ifPresent(target -> AimedEnergyHud.render(game, graphics, target, FIND_ITEM));
+                });
     }
 
     private void onClientLogout(ClientPlayerNetworkEvent.LoggingOut event) {
@@ -173,10 +217,27 @@ public final class LItemFinderNeoForgeClient {
         blockInventoryCaptures.clientTick(minecraft);
         aimedFluids.clientTick(minecraft);
         removals.clientTick(minecraft);
+        boolean findRequested = false;
+        while (FIND_ITEM.consumeClick()) findRequested = true;
+        if (findRequested && minecraft.screen == null && minecraft.player != null && !minecraft.player.isSpectator()) {
+            findItem(minecraft);
+        }
         if (openOverviewRequested && minecraft.player != null && minecraft.screen == null) {
             openOverviewRequested = false;
             minecraft.setScreen(new InventoryOverviewScreen(clientApi, acquisitionDraft));
         }
+    }
+
+    private void findItem(Minecraft game) {
+        var item = aimedFluids.aimedEnergy(game).map(target -> target.block().asItem())
+                .orElseGet(() -> game.player.getMainHandItem().getItem());
+        if (item == Items.AIR) {
+            game.player.displayClientMessage(Component.translatable("gui.litemfinder.energy.no_item"), true);
+            return;
+        }
+        var id = MinecraftIds.toCore(BuiltInRegistries.ITEM.getKey(item));
+        openOverviewRequested = false;
+        game.setScreen(new InventoryOverviewScreen(clientApi, acquisitionDraft, id).itemSources(id));
     }
 
     private void requestOverview() {

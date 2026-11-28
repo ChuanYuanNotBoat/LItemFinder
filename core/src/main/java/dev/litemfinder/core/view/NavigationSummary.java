@@ -26,7 +26,7 @@ public record NavigationSummary(State state, boolean updating, List<WorldLocatio
             throw new IllegalArgumentException("a complete route must cover all requested stops");
         }
         if (!stops.isEmpty()) {
-            String scope = stops.getFirst().scope();
+            String scope = stops.get(0).scope();
             if (stops.stream().anyMatch(stop -> !scope.equals(stop.scope()))
                     || legs.stream().flatMap(leg -> leg.points().stream()).anyMatch(point -> !scope.equals(point.scope()))) {
                 throw new IllegalArgumentException("summary data must belong to one world scope");
@@ -44,8 +44,8 @@ public record NavigationSummary(State state, boolean updating, List<WorldLocatio
                 throw new IllegalArgumentException("invalid route leg");
             }
         }
-        public WorldPosition start() { return points.getFirst(); }
-        public WorldPosition end() { return points.getLast(); }
+        public WorldPosition start() { return points.get(0); }
+        public WorldPosition end() { return points.get(points.size() - 1); }
         public boolean changesDimension() { return !start().dimension().equals(end().dimension()); }
     }
 
@@ -61,7 +61,7 @@ public record NavigationSummary(State state, boolean updating, List<WorldLocatio
     }
 
     public Optional<WorldPosition> gapStart() {
-        return state == State.PARTIAL && !legs.isEmpty() ? Optional.of(legs.getLast().end()) : Optional.empty();
+        return state == State.PARTIAL && !legs.isEmpty() ? Optional.of(legs.get(legs.size() - 1).end()) : Optional.empty();
     }
 
     public List<String> modes() { return legs.stream().map(Leg::mode).distinct().toList(); }

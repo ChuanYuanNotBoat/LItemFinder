@@ -44,6 +44,32 @@ class LoadedCollisionViewTest {
         assertFalse(cell.hazards().isEmpty());
         assertEquals(1,cell.boxes().getFirst().maxY());
     }
+    @Test void sharedCacheReusesShapeAcrossRequestsAndChecksNeighborBlockStates() {
+        BlockGetter source = mock(BlockGetter.class);
+        var state = spy(Blocks.STONE.defaultBlockState());
+        when(source.getBlockState(BlockPos.ZERO)).thenReturn(state);
+        var above = BlockPos.ZERO.above();
+        when(source.getBlockState(above)).thenReturn(Blocks.AIR.defaultBlockState());
+        var shapeReads = new java.util.concurrent.atomic.AtomicInteger();
+        doAnswer(call -> {
+            shapeReads.incrementAndGet();
+            BlockGetter view = call.getArgument(0);
+            return view.getBlockState(above).isAir() ? net.minecraft.world.phys.shapes.Shapes.block()
+                    : net.minecraft.world.phys.shapes.Shapes.empty();
+        }).when(state).getCollisionShape(any(), eq(BlockPos.ZERO), any());
+        var observed = new ChunkCollisionCache();
+
+        var first = new LoadedCollisionView(source, pos -> true, 100, observed).cell(0, 0, 0).orElseThrow();
+        var reused = new LoadedCollisionView(source, pos -> true, 100, observed).cell(0, 0, 0).orElseThrow();
+        assertSame(first, reused);
+        assertEquals(1, shapeReads.get());
+        assertTrue(new LoadedCollisionView(source, pos -> !pos.equals(above), 100, observed).cell(0, 0, 0).isEmpty());
+        when(source.getBlockState(above)).thenReturn(Blocks.STONE.defaultBlockState());
+        var changed = new LoadedCollisionView(source, pos -> true, 100, observed).cell(0, 0, 0).orElseThrow();
+        assertTrue(changed.boxes().isEmpty());
+        assertTrue(shapeReads.get() > 1);
+    }
+
     @Test void cachesArePerObservationAndARefreshDetectsActualGeometryChanges() {
         BlockGetter source=mock(BlockGetter.class);
         when(source.getBlockState(any())).thenReturn(Blocks.STONE.defaultBlockState());

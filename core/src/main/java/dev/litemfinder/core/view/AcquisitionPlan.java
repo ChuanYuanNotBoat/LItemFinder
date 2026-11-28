@@ -39,7 +39,10 @@ public record AcquisitionPlan(List<Pick> picks, Map<ItemKey, Long> missing) {
             }
             long remaining = request.getValue();
             List<StorageEntry> entries = sources.getOrDefault(request.getKey(), List.of()).stream()
-                    .sorted(Comparator.comparing(StorageEntry::observedAt).reversed()
+                    .filter(entry -> !entry.historical())
+                    .sorted(Comparator.comparing((StorageEntry entry) ->
+                                    !entry.rootContainer().type().equals(dev.litemfinder.core.model.ContainerType.PLAYER_INVENTORY))
+                            .thenComparing(StorageEntry::observedAt, Comparator.reverseOrder())
                             .thenComparing(entry -> entry.rootContainer().id())
                             .thenComparingInt(StorageEntry::slot))
                     .toList();

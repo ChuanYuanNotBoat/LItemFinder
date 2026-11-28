@@ -48,6 +48,7 @@ public final class MenuSnapshotMapper {
         Objects.requireNonNull(registries, "registries must not be null");
         Objects.requireNonNull(capturedAt, "capturedAt must not be null");
 
+        var sample = request.observation() == null ? contentsReader.sample(registries) : request.observation().contents();
         ContainerRecord root = withCaptureMetadata(request);
         int slotCount = request.partition().slots().stream()
                 .mapToInt(MenuSlotRef::containerSlot)
@@ -65,7 +66,7 @@ public final class MenuSnapshotMapper {
             } catch (IllegalArgumentException invalidPosition) {
                 validPositions = false;
             }
-            mapSlot(menuSlot.getItem(), reference.containerSlot(), root, registries, capturedAt).ifPresent(occupied::add);
+            mapSlot(menuSlot.getItem(), reference.containerSlot(), root, registries, capturedAt, sample).ifPresent(occupied::add);
         }
         Map<String, String> metadata = new TreeMap<>(root.metadata());
         int accessoryTop = positions.stream().mapToInt(InventoryLayout.Position::y).max().orElse(0) + 27;
@@ -82,27 +83,28 @@ public final class MenuSnapshotMapper {
             accessoryIndex++;
             metadata.put("accessorySlot." + slot, accessory.key());
             fluidItems.put(slot, accessory.stack());
-            mapSlot(accessory.stack(), slot, root, registries, capturedAt).ifPresent(occupied::add);
+            mapSlot(accessory.stack(), slot, root, registries, capturedAt, sample).ifPresent(occupied::add);
         }
         try {
             if (validPositions) InventoryLayoutMetadata.write(metadata, new InventoryLayout(positions));
         } catch (IllegalArgumentException overlappingLayout) {
             // An unusual menu can overlay actual slots; preserve its contents with the grid fallback.
         }
-        dev.litemfinder.neoforge.capture.FluidInventoryAdapters.readMenu(request.menu())
-                .ifPresent(fluids -> FluidInventoryMetadata.write(metadata, fluids, registries, capturedAt));
-        ItemFluidInventoryMetadata.capture(metadata, fluidItems, contentsReader, registries, capturedAt);
-        contentsReader.markUnavailable(metadata, fluidItems, registries);
+        var menuFluids = request.observation() == null
+                ? dev.litemfinder.neoforge.capture.FluidInventoryAdapters.readMenu(request.menu()) : request.observation().menuFluids();
+        menuFluids.ifPresent(fluids -> FluidInventoryMetadata.write(metadata, fluids, registries, capturedAt));
+        ItemResourceMetadata.capture(metadata, fluidItems, sample, registries, capturedAt);
+        NestedContainerMapper.markUnavailable(metadata, fluidItems, sample, false);
         root = new ContainerRecord(root.id(), root.type(), root.location(), metadata);
         return new InventorySnapshot(root, slotCount, capturedAt, occupied);
     }
 
     private Optional<SlotSnapshot> mapSlot(ItemStack source, int slot, ContainerRecord root,
-                                            HolderLookup.Provider registries, Instant capturedAt) {
-        ItemStack copied = source.copy();
-        return items.map(copied, registries).map(mapped -> {
+                                            HolderLookup.Provider registries, Instant capturedAt,
+                                            NestedItemContentsReader.Sample sample) {
+        return items.map(source, registries).map(mapped -> {
             tags.remember(mapped);
-            return nestedContainers.map(copied, mapped, root, List.of(slot), registries, capturedAt)
+            return nestedContainers.map(source, mapped, root, List.of(slot), registries, capturedAt, sample)
                     .map(nested -> SlotSnapshot.nested(slot, mapped.stack(), nested))
                     .orElseGet(() -> new SlotSnapshot(slot, mapped.stack()));
         });
@@ -117,16 +119,24 @@ public final class MenuSnapshotMapper {
         request.inventory().layout().ifPresent(layout -> InventoryLayoutMetadata.write(metadata, layout));
         ContainerRecord root = new ContainerRecord(source.id(), source.type(), source.location(), metadata);
         List<SlotSnapshot> occupied = new ArrayList<>();
-        var stacks = request.inventory().stacks();
+        var sample = request.observation() == null ? contentsReader.sample(registries) : request.observation().contents();
+        var stacks = request.stacks();
         Map<Integer, ItemStack> fluidItems = new TreeMap<>();
         for (int slot = 0; slot < stacks.size(); slot++) {
             fluidItems.put(slot, stacks.get(slot));
-            mapSlot(stacks.get(slot), slot, root, registries, capturedAt).ifPresent(occupied::add);
+            mapSlot(stacks.get(slot), slot, root, registries, capturedAt, sample).ifPresent(occupied::add);
         }
-        ItemFluidInventoryMetadata.capture(metadata, fluidItems, contentsReader, registries, capturedAt);
-        contentsReader.markUnavailable(metadata, fluidItems, registries);
+        ItemResourceMetadata.capture(metadata, fluidItems, sample, registries, capturedAt);
+        NestedContainerMapper.markUnavailable(metadata, fluidItems, sample, false);
         root = new ContainerRecord(root.id(), root.type(), root.location(), metadata);
         return new InventorySnapshot(root, stacks.size(), capturedAt, occupied);
+    }
+
+    public List<dev.litemfinder.neoforge.capture.MenuFingerprintCalculator.Observation> observe(
+            List<dev.litemfinder.neoforge.api.inventory.StorageTerminalView.Window> windows, HolderLookup.Provider registries) {
+        var calculator = new dev.litemfinder.neoforge.capture.MenuFingerprintCalculator(contentsReader);
+        var sample = contentsReader.sample(registries);
+        return windows.stream().map(window -> calculator.sample(window.slots(), sample)).toList();
     }
 
     private static ContainerRecord withCaptureMetadata(MenuCaptureRequest request) {
@@ -140,6 +150,12 @@ public final class MenuSnapshotMapper {
     public InventorySnapshot map(dev.litemfinder.neoforge.api.inventory.StorageTerminalView view,
             dev.litemfinder.neoforge.api.inventory.StorageTerminalView.Window window,
             HolderLookup.Provider registries, Instant capturedAt) {
+        return map(view, window, registries, capturedAt, contentsReader.sample(registries));
+    }
+
+    public InventorySnapshot map(dev.litemfinder.neoforge.api.inventory.StorageTerminalView view,
+            dev.litemfinder.neoforge.api.inventory.StorageTerminalView.Window window,
+            HolderLookup.Provider registries, Instant capturedAt, NestedItemContentsReader.Sample sample) {
         var source = window.identity().container();
         Map<String, String> metadata = new TreeMap<>(source.metadata());
         String network = java.util.UUID.nameUUIDFromBytes((source.location().scope() + "|" + view.networkId())
@@ -150,11 +166,11 @@ public final class MenuSnapshotMapper {
         metadata.put("captureReason", "TERMINAL_VISIBLE");
         window.fluids().ifPresent(fluids -> FluidInventoryMetadata.write(metadata, fluids, registries, capturedAt));
         if (window.fluids().isPresent()) metadata.put("fluidCoverage", window.complete() ? "COMPLETE" : "PARTIAL");
-        ItemFluidInventoryMetadata.capture(metadata, window.slots(), contentsReader, registries, capturedAt);
-        contentsReader.markUnavailable(metadata, window.slots(), registries);
+        ItemResourceMetadata.capture(metadata, window.slots(), sample, registries, capturedAt);
+        NestedContainerMapper.markUnavailable(metadata, window.slots(), sample, false);
         var root = new ContainerRecord(source.id(), source.type(), source.location(), metadata);
         List<SlotSnapshot> occupied = new ArrayList<>();
-        window.slots().forEach((slot, stack) -> mapSlot(stack, slot, root, registries, capturedAt).ifPresent(occupied::add));
+        window.slots().forEach((slot, stack) -> mapSlot(stack, slot, root, registries, capturedAt, sample).ifPresent(occupied::add));
         return new InventorySnapshot(root, window.slotCount(), capturedAt, occupied);
     }
 }

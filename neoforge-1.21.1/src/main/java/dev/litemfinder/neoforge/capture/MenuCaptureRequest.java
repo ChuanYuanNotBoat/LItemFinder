@@ -13,12 +13,18 @@ public record MenuCaptureRequest(
         MenuPartition partition,
         MenuFingerprint fingerprint,
         CaptureReason reason,
-        List<AccessorySlot> accessories
+        List<AccessorySlot> accessories,
+        MenuFingerprintCalculator.Observation observation
 ) {
 
     public MenuCaptureRequest(ResolvedContainerIdentity identity, AbstractContainerMenu menu,
                               MenuPartition partition, MenuFingerprint fingerprint, CaptureReason reason) {
-        this(identity, menu, partition, fingerprint, reason, List.of());
+        this(identity, menu, partition, fingerprint, reason, List.of(), null);
+    }
+
+    public MenuCaptureRequest(ResolvedContainerIdentity identity, AbstractContainerMenu menu, MenuPartition partition,
+                              MenuFingerprint fingerprint, CaptureReason reason, List<AccessorySlot> accessories) {
+        this(identity, menu, partition, fingerprint, reason, accessories, null);
     }
 
     public MenuCaptureRequest {

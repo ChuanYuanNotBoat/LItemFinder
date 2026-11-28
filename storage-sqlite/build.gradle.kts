@@ -20,8 +20,9 @@ dependencies {
 
 tasks.withType<JavaCompile>().configureEach {
     options.encoding = "UTF-8"
-    options.release = 21
 }
+
+tasks.compileJava { options.release = 17 }
 
 tasks.test {
     useJUnitPlatform()

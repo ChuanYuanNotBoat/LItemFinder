@@ -76,19 +76,27 @@ class SnapshotMergerTest {
         assertEquals(Instant.EPOCH, FluidSnapshotMetadata.read(incoming.container().metadata()).orElseThrow().observedAt());
         assertEquals("network-a", incoming.container().metadata().get("storageNetworkId"));
     }
-    @Test void unreadableMovedItemIsRetainedOnlyForAnUnambiguousExactVariant() {
+    @Test void unreadableMovedItemInheritsFluidOnlyWithAUniqueStableStorageIdentity() {
         var metadata = new TreeMap<String, String>();
         var inventory = new FluidSnapshotMetadata.StoredInventory(List.of(tank(0, 500)), Instant.EPOCH);
         ItemFluidSnapshotMetadata.write(metadata, Map.of(0, inventory), Set.of());
         var previous = snapshot(0, 4, metadata, slot(0, "example:bottle", 1));
         var unavailable = new TreeMap<String, String>(); ItemFluidSnapshotMetadata.write(unavailable, Map.of(), Set.of(3));
         var incoming = snapshot(1, 4, unavailable, slot(3, "example:bottle", 1));
-        assertEquals(Map.of(3, inventory), ItemFluidSnapshotMetadata.read(SnapshotMerger.retainUnavailable(incoming, previous).container().metadata()));
-        var otherVariant = new SlotSnapshot(3, new ItemStackInfo(ItemKey.parse("example:bottle").withVariant("different"), 1));
-        assertTrue(ItemFluidSnapshotMetadata.read(SnapshotMerger.retainUnavailable(snapshot(1, 4, unavailable, otherVariant), previous).container().metadata()).isEmpty());
-        ItemFluidSnapshotMetadata.write(metadata, Map.of(0, inventory, 1, inventory), Set.of());
-        var ambiguous = snapshot(0, 4, metadata, slot(0, "example:bottle", 1), slot(1, "example:bottle", 1));
-        assertTrue(ItemFluidSnapshotMetadata.read(SnapshotMerger.retainUnavailable(incoming, ambiguous).container().metadata()).isEmpty());
+        assertTrue(ItemFluidSnapshotMetadata.read(SnapshotMerger.retainUnavailable(incoming, previous).container().metadata()).isEmpty());
+
+        metadata.put(NestedInventoryObservation.IDENTITY_PREFIX + 0, "example:stable");
+        unavailable.put(NestedInventoryObservation.IDENTITY_PREFIX + 3, "example:stable");
+        previous = snapshot(0, 4, metadata, slot(0, "example:bottle", 1));
+        var changedVariant = new SlotSnapshot(3, new ItemStackInfo(ItemKey.parse("example:bottle").withVariant("different"), 1));
+        incoming = snapshot(1, 4, unavailable, changedVariant);
+        assertEquals(Map.of(3, inventory),
+                ItemFluidSnapshotMetadata.read(SnapshotMerger.retainUnavailable(incoming, previous).container().metadata()));
+
+        ItemFluidSnapshotMetadata.write(unavailable, Map.of(), Set.of(2, 3));
+        unavailable.put(NestedInventoryObservation.IDENTITY_PREFIX + 2, "example:stable");
+        var ambiguous = snapshot(1, 4, unavailable, slot(2, "example:bottle", 1), changedVariant);
+        assertTrue(ItemFluidSnapshotMetadata.read(SnapshotMerger.retainUnavailable(ambiguous, previous).container().metadata()).isEmpty());
     }
     @Test void itemFluidPagesKeepUnseenTanksAndClearAnObservedEmptySlot() {
         var inventory = new FluidSnapshotMetadata.StoredInventory(List.of(tank(0, 500)), Instant.EPOCH);

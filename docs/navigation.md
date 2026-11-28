@@ -17,6 +17,7 @@
 | [CalculationContext](https://github.com/cabaletta/baritone/blob/11ea66cd11c3bdf2eb7a8dfdbdec97b964fda6c7/src/main/java/baritone/pathing/movement/CalculationContext.java) | 代价依赖世界、玩家、工具、破坏/放置及其他移动能力；直接接入需要更多上下文和动作约束。首批采用独立碰撞步行模型，不引入 Baritone 运行依赖 |
 | [MovementHelper](https://github.com/cabaletta/baritone/blob/11ea66cd11c3bdf2eb7a8dfdbdec97b964fda6c7/src/main/java/baritone/pathing/movement/MovementHelper.java) | 支撑面、身体通行和危险检查需要分别处理。读取原生碰撞形状、路径危险类型和表面因素，再转换成不含游戏对象的数值数据 |
 | [GoalNear](https://github.com/cabaletta/baritone/blob/11ea66cd11c3bdf2eb7a8dfdbdec97b964fda6c7/src/api/java/baritone/api/pathing/goals/GoalNear.java) | 目标可以是一组附近位置。普通航点使用站立位置；容器使用有视线的可交互邻接位置，避免把实体容器内部当作站立目标 |
+| [Baritone 的分段寻路与区块缓存](https://github.com/cabaletta/baritone/blob/1.21.4/FEATURES.md) | 用已采数据支持后续分段寻路；本项目复用已加载区块的碰撞单元，依据实况复核每一段 |
 | [AStarPathFinder](https://github.com/cabaletta/baritone/blob/11ea66cd11c3bdf2eb7a8dfdbdec97b964fda6c7/src/main/java/baritone/pathing/calc/AStarPathFinder.java) | 有计算时限和中间候选路径。首批在数值图上有界搜索，未知区域/预算中断返回已验证部分或未知状态，不将部分结果标成完整路线 |
 
 代码自行实现。路径压缩只移除同方向共线点，保留拐角、反向、高差和世界边界；不通过跨墙直线
@@ -45,13 +46,18 @@
 /litemnav to <x> <y> <z>
 ```
 
-坐标表示当前位置所在维度的站立航点。命令给出中英文状态、估时和原因，不控制玩家移动；
-当前没有独立导航地图或跟随 HUD。库存地图仅在另外安装库存 Mod 并发现桥接时接收路线。
+坐标表示当前位置所在维度的站立航点。命令给出中英文状态、估时和原因。联装库存 Mod 后，在物品地图选定容器，
+点击「开始实地引导」返回游戏。地面引导线显示已复核的步行段。接近部分路径的末端、偏离路线或碰撞证据变化时，
+按玩家当前位置重算。到达一个停靠点后继续下一站。引导由玩家自行行走，输入 `/litemnav stop` 可取消。
 
-## 观测与限制
+## 区块碰撞缓存与观测
 
 原生读取在客户端线程分帧执行，不创建或加载区块。未知区域、无法读取的形状及依赖未知区块的形状
 不当作空气。后台线程只接收数值图快照；返回结果先复核碰撞证据，再发布，并继续分批检查变化。
+
+按已走步行代价与剩余距离排序扩展，超出预算时最多展示已复核的前缀。最近 64 个采样区块各保留最多 512 个
+可复用碰撞单元。后续请求只会在相关方块状态仍匹配时复用其几何和危险信息。动态形状或依赖方块实体的单元
+重新读取。缓存驻留本次世界会话的内存，退出或换世界时清除。卸载区块的历史数据不能证明当前可通行。
 
 默认单次观测限制为 4,096 个展开节点、32,768 个碰撞单元、200 个采样 tick，起点水平 96 格及
 垂直 32 格范围；每 tick 最多展开 8 个节点并使用约 2 ms 的软时间片。发布前复核另有 100 tick

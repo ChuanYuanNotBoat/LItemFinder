@@ -23,6 +23,7 @@ public final class ClientBlockInventoryCaptureCoordinator {
     private final MinecraftScopeResolver scopes;
     private final MinecraftContainerIdentityResolver identities;
     private final BlockInventoryAdapter reader;
+    private final MenuFingerprintCalculator fingerprints;
     private final Consumer<BlockCaptureRequest> sink;
     private final LinkedHashMap<BlockPos, Observation> tracked = new LinkedHashMap<>();
     private Level activeLevel;
@@ -32,12 +33,24 @@ public final class ClientBlockInventoryCaptureCoordinator {
 
     public ClientBlockInventoryCaptureCoordinator(MinecraftScopeResolver scopes,
             MinecraftContainerIdentityResolver identities, Consumer<BlockCaptureRequest> sink) {
-        this(scopes, identities, BlockInventoryAdapters::read, sink);
+        this(scopes, identities, BlockInventoryAdapters::read, new MenuFingerprintCalculator(), sink);
+    }
+
+    public ClientBlockInventoryCaptureCoordinator(MinecraftScopeResolver scopes,
+            MinecraftContainerIdentityResolver identities, MenuFingerprintCalculator fingerprints, Consumer<BlockCaptureRequest> sink) {
+        this(scopes, identities, BlockInventoryAdapters::read, fingerprints, sink);
     }
 
     ClientBlockInventoryCaptureCoordinator(MinecraftScopeResolver scopes,
             MinecraftContainerIdentityResolver identities, BlockInventoryAdapter reader,
             Consumer<BlockCaptureRequest> sink) {
+        this(scopes, identities, reader, new MenuFingerprintCalculator(), sink);
+    }
+
+    private ClientBlockInventoryCaptureCoordinator(MinecraftScopeResolver scopes,
+            MinecraftContainerIdentityResolver identities, BlockInventoryAdapter reader,
+            MenuFingerprintCalculator fingerprints, Consumer<BlockCaptureRequest> sink) {
+        this.fingerprints = fingerprints;
         this.scopes = Objects.requireNonNull(scopes);
         this.identities = Objects.requireNonNull(identities);
         this.reader = Objects.requireNonNull(reader);
@@ -98,14 +111,19 @@ public final class ClientBlockInventoryCaptureCoordinator {
             return;
         }
         BlockInventory contents = inventory.orElseThrow();
+        var stacks = contents.stacks();
+        var slots = new java.util.TreeMap<Integer, net.minecraft.world.item.ItemStack>();
+        for (int slot = 0; slot < stacks.size(); slot++) slots.put(slot, stacks.get(slot));
+        var observation = fingerprints.sample(slots, level.registryAccess());
         BlockState state = level.getBlockState(position);
         if (previous == null || previous.owner() != owner || !previous.state().equals(state)
-                || !contents.sameContents(previous.contents())) {
-            sink.accept(new BlockCaptureRequest(identities.blockInventory(scope, level, position), contents));
+                || !contents.source().equals(previous.contents().source()) || !contents.layout().equals(previous.contents().layout())
+                || !observation.fingerprint().equals(previous.fingerprint())) {
+            sink.accept(new BlockCaptureRequest(identities.blockInventory(scope, level, position), contents, stacks, observation));
         }
-        tracked.put(position.immutable(), new Observation(owner, state, contents));
+        tracked.put(position.immutable(), new Observation(owner, state, contents, observation.fingerprint()));
         if (tracked.size() > MAX_TRACKED) tracked.pollFirstEntry();
     }
 
-    private record Observation(BlockEntity owner, BlockState state, BlockInventory contents) { }
+    private record Observation(BlockEntity owner, BlockState state, BlockInventory contents, MenuFingerprint fingerprint) { }
 }

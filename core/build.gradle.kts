@@ -17,8 +17,9 @@ dependencies {
 
 tasks.withType<JavaCompile>().configureEach {
     options.encoding = "UTF-8"
-    options.release = 21
 }
+
+tasks.compileJava { options.release = 17 }
 
 tasks.test {
     useJUnitPlatform()
@@ -31,6 +32,7 @@ val forbiddenCoreImports = listOf(
     "net.neoforged.",
     "com.mojang.",
     "dev.litemfinder.neoforge.",
+    "dev.litemfinder.forge.",
     "dev.litemfinder.storage.",
     "net.p3pp3rf1y.",
     "net.dries007.",

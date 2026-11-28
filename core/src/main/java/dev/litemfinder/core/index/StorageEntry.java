@@ -14,8 +14,14 @@ public record StorageEntry(
         ContainerPath path,
         int slot,
         ItemStackInfo stack,
-        Instant observedAt
+        Instant observedAt,
+        boolean historical
 ) {
+
+    public StorageEntry(ContainerRecord rootContainer, ContainerRecord containingContainer, ContainerPath path,
+                        int slot, ItemStackInfo stack, Instant observedAt) {
+        this(rootContainer, containingContainer, path, slot, stack, observedAt, false);
+    }
 
     public StorageEntry {
         Objects.requireNonNull(rootContainer, "rootContainer must not be null");

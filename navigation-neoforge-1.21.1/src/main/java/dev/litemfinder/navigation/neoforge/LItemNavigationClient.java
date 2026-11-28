@@ -12,6 +12,8 @@ import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.ModList;
 import net.neoforged.fml.event.lifecycle.FMLLoadCompleteEvent;
 import net.neoforged.neoforge.client.event.RenderFrameEvent;
+import net.neoforged.neoforge.client.event.RenderGuiEvent;
+import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import com.mojang.logging.LogUtils;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
@@ -25,13 +27,25 @@ import java.util.List;
 @Mod(value="litemnavigation",dist=Dist.CLIENT)
 public final class LItemNavigationClient {
     private static LocalNavigation navigation;
+    private static WalkingGuide guide;
     private boolean probeReady,probeExiting;
     private long commandRequest;
     public LItemNavigationClient(IEventBus modBus) {
-        navigation=new LocalNavigation(Minecraft.getInstance());
-        NeoForge.EVENT_BUS.addListener((ClientTickEvent.Post event)->navigation.tick());
-        NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut event)->navigation.invalidate());
+        var game = Minecraft.getInstance();
+        navigation=new LocalNavigation(game);
+        guide = new WalkingGuide(game, navigation);
+        NeoForge.EVENT_BUS.addListener((ClientTickEvent.Post event) -> {
+            navigation.tick();
+            guide.tick();
+        });
+        NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut event) -> {
+            guide.stop();
+            navigation.resetWorld();
+        });
+        NeoForge.EVENT_BUS.addListener((RenderLevelStageEvent event) -> WalkingGuideOverlay.renderPath(game, guide, event));
+        NeoForge.EVENT_BUS.addListener((RenderGuiEvent.Post event) -> WalkingGuideOverlay.renderHud(game, guide, event.getGuiGraphics()));
         NeoForge.EVENT_BUS.addListener((GameShuttingDownEvent event)->{
+            guide.stop();
             navigation.close();
             if(probeReady)LogUtils.getLogger().info("NAVIGATION STANDALONE PROBE SHUTDOWN");
         });
@@ -45,6 +59,8 @@ public final class LItemNavigationClient {
         if(navigation==null)throw new IllegalStateException("navigation client is not initialized");
         return navigation;
     }
+    static WalkingGuide guide() { return guide; }
+
     private void probe(FMLLoadCompleteEvent event) {
         event.enqueueWork(()->{
             if(ModList.get().isLoaded("litemfinder"))throw new IllegalStateException("standalone probe contains inventory Mod");
@@ -65,6 +81,12 @@ public final class LItemNavigationClient {
     }
     private void commands(RegisterClientCommandsEvent event) {
         event.getDispatcher().register(Commands.literal("litemnav")
+                .then(Commands.literal("stop").executes(context -> {
+                    boolean stopped = guide.stop();
+                    context.getSource().sendSuccess(() -> Component.translatable(stopped
+                            ? "litemnavigation.guide.stopped" : "litemnavigation.guide.inactive"), false);
+                    return stopped ? 1 : 0;
+                }))
                 .then(Commands.literal("to").then(Commands.argument("x",IntegerArgumentType.integer())
                 .then(Commands.argument("y",IntegerArgumentType.integer()).then(Commands.argument("z",IntegerArgumentType.integer())
                 .executes(context->{

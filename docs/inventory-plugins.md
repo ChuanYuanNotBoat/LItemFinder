@@ -46,7 +46,7 @@
 ## 注册 reader
 
 入口接收 `InventoryPluginRegistration`。类型和 DTO 均位于
-`dev.litemfinder.neoforge.api.inventory`；它提供以下登记方式：
+`dev.litemfinder.neoforge.api.inventory`；随身物品的返回值 `NestedItemContents` 位于 `mapping` 包。登记方式如下：
 
 | 方法 | 用途 |
 | --- | --- |
@@ -54,6 +54,7 @@
 | `blockFluids(id, type, priority, reader)` | 带确认方块身份与位置的液体库存 |
 | `menu(id, type, priority, reader)` | 已打开菜单的实际 backing storage 和位置 |
 | `fluids(id, type, priority, reader)` | 已确认同步的方块液体视图，供菜单等链路使用 |
+| `itemContents(id, priority, reader)` | 读取物品副本的已同步内部库存，按优先级选择一个视图 |
 | `equipment(source)` | 复用现有装备来源协议与不可用数据保留 |
 | `terminal(adapter)` | 复用显式终端、原根身份和可见范围协议 |
 
@@ -61,13 +62,14 @@
 按完整 ID 字典序；同一个登记通道内 ID 必须唯一。候选列表按运行时类缓存，注册或撤销时失效。
 显式类型 reader 先于历史无类型 reader 与通用反射回退运行。
 
-reader 返回 `InventoryReadResult<T>`，不能用同一个空值兼任以下三种含义：
+reader 用 `InventoryReadResult<T>` 说明数据能否读取及覆盖范围。
 
 | 返回值 | 含义与行为 |
 | --- | --- |
 | `unsupported()` | 该对象不属于此适配器；继续寻找下一 reader |
 | `unavailable()` | 属于此适配器，但同步未完成或当前不可读取；停止回退，不提交清空 |
 | `available(inventory)` | 已确认读取成功；真正空库存也需提供结构合法的空 inventory |
+| `partial(contents)` | 物品内部库存在 `NestedItemContents` 中提供槽位覆盖或声明只确认非空槽位 |
 
 例如一个宽泛的目标类可能同时包含普通库存和网络代理；reader 应先排除不支持的代理，再判断同步
 是否可用，最后构造实际 DTO。不要先读取可能修改活跃物品/流体状态的 getter 再检查创造无限视图。
@@ -84,6 +86,8 @@ reader 返回 `InventoryReadResult<T>`，不能用同一个空值兼任以下三
 嵌套读取支持物品上的标准 `minecraft:container` Data Component，不要求该物品一定是潜影盒。
 按组件保留原槽号，继续使用既有递归深度、variant、路径和索引规则；标准组件未记录的尾部空槽
 不推测容量。原版潜影盒仍保留 27 格布局。Sophisticated 背包仍使用其已经同步的专用缓存。
+NeoForge 对其余物品先尝试 `minecraft:bundle_contents` 和已注册的 `itemContents`，再尝试标准 `ItemHandler.ITEM`。
+插件可在 `NestedItemContents` 中提供稳定的共享库存身份，身份按 provider 和世界隔离。只有已确认同一库存时才返回同一身份。
 
 此路径不读取任意 custom data/NBT，也不把没有同步保证的通用方块能力当作真实库存。
 

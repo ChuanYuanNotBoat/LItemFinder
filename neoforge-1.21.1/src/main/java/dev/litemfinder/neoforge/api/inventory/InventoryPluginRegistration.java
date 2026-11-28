@@ -16,6 +16,9 @@ public interface InventoryPluginRegistration {
             Function<? super T, InventoryReadResult<MenuStorage>> reader);
     <T extends BlockEntity> void fluids(ResourceLocation id, Class<T> type, int priority,
             Function<? super T, InventoryReadResult<FluidInventory>> reader);
+    /** Read synchronized storage from a detached item. Unsupported readers allow standard capability fallback. */
+    void itemContents(ResourceLocation id, int priority, Function<net.minecraft.world.item.ItemStack,
+            InventoryReadResult<dev.litemfinder.neoforge.mapping.NestedItemContents>> reader);
     void equipment(EquipmentInventorySource source);
     void terminal(StorageTerminalAdapter adapter);
 }

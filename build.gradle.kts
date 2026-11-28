@@ -15,7 +15,9 @@ allprojects {
 
 val releaseVersion = version.toString()
 val releaseDirectory = layout.buildDirectory.dir("releases/$releaseVersion")
-val installableJar = layout.projectDirectory.file("neoforge-1.21.1/build/libs/litemfinder-neoforge-1.21.1-$releaseVersion.jar")
+val installableJars = listOf("neoforge-1.21.1", "forge-1.20.1").map { module ->
+    layout.projectDirectory.file("$module/build/libs/litemfinder-$module-$releaseVersion.jar")
+}
 val releaseNotes = layout.projectDirectory.file("docs/releases/$releaseVersion.md")
 
 val validateRelease by tasks.registering {
@@ -43,28 +45,31 @@ val releaseSources by tasks.registering(Zip::class) {
                 "core/src/**", "core/build.gradle.kts", "storage-sqlite/src/**", "storage-sqlite/build.gradle.kts",
                 "navigation-core/src/**", "navigation-core/build.gradle.kts",
                 "navigation-neoforge-1.21.1/src/**", "navigation-neoforge-1.21.1/build.gradle.kts",
-                "neoforge-1.21.1/src/**", "neoforge-1.21.1/build.gradle.kts")
+                "neoforge-1.21.1/src/**", "neoforge-1.21.1/build.gradle.kts",
+                "forge-1.20.1/src/**", "forge-1.20.1/build.gradle", "client-ui/src/**")
     }
 }
 val releaseBundle by tasks.registering(Zip::class) {
     group = "distribution"
-    dependsOn(validateRelease, ":neoforge-1.21.1:jar")
+    dependsOn(validateRelease, ":neoforge-1.21.1:jar", ":forge-1.20.1:installableJar")
     archiveFileName = "litemfinder-$releaseVersion-release.zip"
     destinationDirectory = releaseDirectory
-    from(installableJar)
+    from(installableJars)
     from("LICENSE", "THIRD_PARTY_NOTICES.md", "release/INSTALL.md")
     from(releaseNotes) { rename { "RELEASE_NOTES.md" } }
 }
 val releaseChecksums by tasks.registering {
     group = "distribution"
     dependsOn(releaseSources, releaseBundle, subprojects.map { "${it.path}:check" })
-    val jarCopy = releaseDirectory.map { it.file(installableJar.asFile.name) }
+    val jarCopies = installableJars.map { jar -> releaseDirectory.map { it.file(jar.asFile.name) } }
     val checksumFile = releaseDirectory.map { it.file("SHA256SUMS") }
-    inputs.files(installableJar, releaseSources.flatMap { it.archiveFile }, releaseBundle.flatMap { it.archiveFile })
-    outputs.files(jarCopy, checksumFile)
+    inputs.files(installableJars, releaseSources.flatMap { it.archiveFile }, releaseBundle.flatMap { it.archiveFile })
+    outputs.files(jarCopies, checksumFile)
     doLast {
-        installableJar.asFile.copyTo(jarCopy.get().asFile, overwrite = true)
-        val artifacts = listOf(jarCopy.get().asFile, releaseSources.get().archiveFile.get().asFile, releaseBundle.get().archiveFile.get().asFile)
+        val jars = installableJars.zip(jarCopies).map { (source, target) ->
+            source.asFile.copyTo(target.get().asFile, overwrite = true)
+        }
+        val artifacts = jars + listOf(releaseSources.get().archiveFile.get().asFile, releaseBundle.get().archiveFile.get().asFile)
         checksumFile.get().asFile.writeText(artifacts.joinToString("\n", postfix = "\n") { file ->
             val digest = MessageDigest.getInstance("SHA-256")
             file.inputStream().use { input ->
@@ -81,7 +86,7 @@ val releaseChecksums by tasks.registering {
 }
 tasks.register("release") {
     group = "distribution"
-    description = "Checks all modules and packages the installable JAR, complete sources, notes and SHA-256 checksums."
+    description = "Checks all modules and packages both installable JARs, complete sources, notes and SHA-256 checksums."
     dependsOn(releaseChecksums)
 }
 

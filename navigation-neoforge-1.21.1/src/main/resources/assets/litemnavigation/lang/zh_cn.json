@@ -1,4 +1,11 @@
 {
+  "litemnavigation.guide.searching": "正在检查前往 %s, %s, %s 的路线…",
+  "litemnavigation.guide.walking": "沿引导线走向 %s, %s, %s",
+  "litemnavigation.guide.segment": "沿当前路段走向 %s, %s, %s",
+  "litemnavigation.guide.waiting": "前往 %s, %s, %s 的路段暂不可确认",
+  "litemnavigation.guide.arrived": "已抵达最后一个停靠点",
+  "litemnavigation.guide.stopped": "已停止步行引导",
+  "litemnavigation.guide.inactive": "当前没有步行引导",
   "litemnavigation.searching": "正在检查已观察的步行空间…",
   "litemnavigation.result": "%s · 约 %s 秒 · %s",
   "litemnavigation.status.found": "已找到步行路线",

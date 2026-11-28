@@ -68,6 +68,40 @@ class ClientFluidInventoryCaptureCoordinatorTest {
         assertDoesNotThrow(() -> capture.observe("world", level, BlockPos.ZERO));
         assertTrue(captured.isEmpty());
     }
+    @Test void aimedFaceProvidesEnergyWithoutChangingTheStorageAndAmbiguousZeroRetainsItsLastReading() {
+        var level = mock(Level.class);
+        var owner = mock(BlockEntity.class);
+        var state = Blocks.FURNACE.defaultBlockState();
+        var position = new BlockPos(7, 64, 8);
+        var energy = mock(net.neoforged.neoforge.energy.IEnergyStorage.class);
+        var capability = net.neoforged.neoforge.capabilities.Capabilities.EnergyStorage.BLOCK;
+        when(level.dimension()).thenReturn(Level.OVERWORLD);
+        when(level.hasChunk(anyInt(), anyInt())).thenReturn(true);
+        when(level.getBlockEntity(position)).thenReturn(owner);
+        when(owner.getLevel()).thenReturn(level);
+        when(owner.getBlockState()).thenReturn(state);
+        when(owner.getBlockPos()).thenReturn(position);
+        when(level.getCapability(capability, position, state, owner, Direction.NORTH)).thenReturn(energy);
+        when(energy.getEnergyStored()).thenReturn(4000);
+        when(energy.getMaxEnergyStored()).thenReturn(12000);
+        List<InventorySnapshot> captured = new ArrayList<>();
+        var capture = new ClientFluidInventoryCaptureCoordinator(ignored -> Optional.empty(), captured::add);
+
+        capture.observe("world", level, position, Direction.NORTH);
+        capture.observe("world", level, position, Direction.NORTH);
+        assertEquals(1, captured.size());
+        var previous = captured.getFirst();
+        assertEquals(new WorldLocation("world", "minecraft:overworld", 7, 64, 8), previous.container().location());
+        when(energy.getEnergyStored()).thenReturn(0);
+        capture.observe("world", level, position, Direction.NORTH);
+        var merged = PartialSnapshotMerger.merge(previous, captured.getLast(), Set.of(), false).orElseThrow();
+        var reading = dev.litemfinder.core.snapshot.EnergySnapshotMetadata.read(merged.container().metadata(), -1).orElseThrow();
+        assertEquals(4000, reading.reading().stored());
+        assertTrue(reading.stale());
+        verify(energy, never()).receiveEnergy(anyInt(), anyBoolean());
+        verify(energy, never()).extractEnergy(anyInt(), anyBoolean());
+    }
+
     private static BlockFluidInventory inventory(BlockPos master, int amount) {
         return new BlockFluidInventory(master, NamespacedId.parse("immersiveengineering:cokeoven"), 4,
                 new FluidInventory(List.of(new FluidInventory.Tank(0, new FluidStack(Fluids.WATER, 1), amount, 12000))));

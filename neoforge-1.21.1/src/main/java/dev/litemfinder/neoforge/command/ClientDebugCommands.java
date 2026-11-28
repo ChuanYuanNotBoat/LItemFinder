@@ -23,16 +23,20 @@ public final class ClientDebugCommands {
 
     private final ItemFinderClientApi client;
     private final Runnable openOverview;
+    private final dev.litemfinder.neoforge.mapping.NestedItemContentsReader itemStorage;
     private final java.util.function.Supplier<dev.litemfinder.neoforge.compat.InventoryPluginLoader.Report> plugins;
 
     public ClientDebugCommands(ItemFinderClientApi client, Runnable openOverview) {
-        this(client, openOverview, () -> new dev.litemfinder.neoforge.compat.InventoryPluginLoader.Report(List.of()));
+        this(client, openOverview, () -> new dev.litemfinder.neoforge.compat.InventoryPluginLoader.Report(List.of()),
+                new dev.litemfinder.neoforge.mapping.NestedItemContentsReader());
     }
 
     public ClientDebugCommands(ItemFinderClientApi client, Runnable openOverview,
-            java.util.function.Supplier<dev.litemfinder.neoforge.compat.InventoryPluginLoader.Report> plugins) {
+            java.util.function.Supplier<dev.litemfinder.neoforge.compat.InventoryPluginLoader.Report> plugins,
+            dev.litemfinder.neoforge.mapping.NestedItemContentsReader itemStorage) {
         this.client = Objects.requireNonNull(client, "client must not be null");
         this.openOverview = Objects.requireNonNull(openOverview, "openOverview must not be null");
+        this.itemStorage = Objects.requireNonNull(itemStorage);
         this.plugins = Objects.requireNonNull(plugins, "plugins must not be null");
     }
 
@@ -41,7 +45,8 @@ public final class ClientDebugCommands {
                 .executes(this::showHelp)
                 .then(Commands.literal("gui").executes(this::openGui))
                 .then(Commands.literal("stats").executes(this::showStats))
-                .then(Commands.literal("compat").executes(this::showCompatibility))
+                .then(Commands.literal("compat").executes(this::showCompatibility)
+                        .then(Commands.literal("held").executes(this::showHeldStorage)))
                 .then(Commands.literal("search")
                         .then(Commands.argument("text", StringArgumentType.greedyString())
                                 .executes(this::search)))
@@ -90,6 +95,37 @@ public final class ClientDebugCommands {
         report.outcomes().stream().limit(DISPLAY_LIMIT).forEach(outcome -> message.append("\n")
                 .append(outcome.id()).append(": ").append(outcome.status()).append(" ").append(outcome.detail()));
         reply(context.getSource(), message.toString());
+        return 1;
+    }
+
+    private int showHeldStorage(CommandContext<CommandSourceStack> context) {
+        var game = net.minecraft.client.Minecraft.getInstance();
+        if (game.player == null || game.level == null) return 0;
+        var stack = game.player.getMainHandItem();
+        if (stack.isEmpty()) {
+            reply(context.getSource(), "Hold a resource carrier in your main hand.");
+            return 0;
+        }
+        var sample = itemStorage.sample(game.level.registryAccess());
+        var item = sample.items(stack);
+        var fluids = sample.fluids(stack);
+        var energy = sample.energy(stack);
+        var id = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem());
+        var components = stack.getComponents().keySet().stream()
+                .map(net.minecraft.core.registries.BuiltInRegistries.DATA_COMPONENT_TYPE::getKey)
+                .filter(Objects::nonNull).sorted().map(Object::toString).toList();
+        var mods = net.neoforged.fml.ModList.get();
+        var version = mods.getModContainerById("litemfinder").map(mod -> mod.getModInfo().getVersion().toString()).orElse("?");
+        var loader = mods.getModContainerById("neoforge").map(mod -> mod.getModInfo().getVersion().toString()).orElse("?");
+        reply(context.getSource(), "LItem Finder " + version + " / Minecraft " + net.minecraft.SharedConstants.getCurrentVersion().getName()
+                + " / NeoForge " + loader + "\nMain hand: " + id + " @ " + game.player.getInventory().selected
+                + "\nComponents: " + components
+                + "\nItems: " + item.state() + " via " + sample.itemSource(stack)
+                + item.value().map(contents -> " (" + contents.coveredSlots() + "/" + contents.slotCount() + " slots)").orElse("")
+                + "\nFluids: " + fluids.map(value -> value.tanks().isEmpty() ? "UNSUPPORTED" : value.tanks().size() + " tanks")
+                        .orElse("UNAVAILABLE")
+                + "\nEnergy (FE): " + energy.state()
+                + "\nShared inventory identity: " + (sample.identity(stack).isPresent() ? "present" : "unknown"));
         return 1;
     }
 

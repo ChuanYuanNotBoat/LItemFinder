@@ -25,7 +25,8 @@ public final class SnapshotFlattener {
                 rootSnapshot.container(),
                 ContainerPath.root(rootSnapshot.container().id()),
                 entries,
-                encounteredContainers
+                encounteredContainers,
+                false
         );
         return List.copyOf(entries);
     }
@@ -35,7 +36,8 @@ public final class SnapshotFlattener {
             ContainerRecord rootContainer,
             ContainerPath path,
             List<StorageEntry> entries,
-            Set<ContainerId> encounteredContainers
+            Set<ContainerId> encounteredContainers,
+            boolean parentHistorical
     ) {
         if (!encounteredContainers.add(snapshot.container().id())) {
             throw new IllegalArgumentException(
@@ -43,14 +45,18 @@ public final class SnapshotFlattener {
             );
         }
 
+        var observation = snapshot.container().metadata();
+        boolean historical = parentHistorical || observation.containsKey(dev.litemfinder.core.snapshot.NestedInventoryObservation.RETAINED);
         for (SlotSnapshot slot : snapshot.slots()) {
+            boolean slotHistorical = historical || dev.litemfinder.core.snapshot.NestedInventoryObservation.isHistorical(snapshot.container(), slot.slot());
             entries.add(new StorageEntry(
                     rootContainer,
                     snapshot.container(),
                     path,
                     slot.slot(),
                     slot.stack(),
-                    snapshot.capturedAt()
+                    snapshot.capturedAt(),
+                    slotHistorical
             ));
 
             slot.nestedContainer().ifPresent(nested -> flatten(
@@ -58,7 +64,8 @@ public final class SnapshotFlattener {
                     rootContainer,
                     path.append(slot.slot(), nested.container().id()),
                     entries,
-                    encounteredContainers
+                    encounteredContainers,
+                    slotHistorical
             ));
         }
     }

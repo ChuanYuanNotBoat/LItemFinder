@@ -38,7 +38,8 @@ class ContainerPreviewTest {
     @Test void unavailableNestedReadKeepsTheLastCountButConfirmedEmptyClearsIt() {
         var previous = root(contents(4462), Map.of(), BAG);
         var unavailable = root(null, Map.of(NestedInventoryObservation.UNAVAILABLE, "41"), BAG);
-        var retained = SnapshotMerger.retainUnavailable(unavailable, previous);
+        var retained = SnapshotMerger.merge(previous,
+                new dev.litemfinder.core.snapshot.InventoryObservation(unavailable, java.util.Set.of(41), false)).orElseThrow();
         assertEquals(4462, ContainerPreview.aggregate(retained).getFirst().count());
         assertEquals(Instant.EPOCH, retained.slots().getFirst().nestedContainer().orElseThrow().capturedAt());
         var empty = SnapshotMerger.retainUnavailable(root(contents(0), Map.of(), BAG), retained);

@@ -87,8 +87,8 @@ public final class RouteTransition {
             if (!Double.isFinite(opacity) || opacity < 0 || opacity > 1
                     || !Double.isFinite(progress) || progress < 0 || progress > 1 || prefix < 0
                     || (previous != null && (!route.sameContext(previous)
-                    || prefix > route.segments().getFirst().points().size()
-                    || prefix > previous.segments().getFirst().points().size()))) {
+                    || prefix > route.segments().get(0).points().size()
+                    || prefix > previous.segments().get(0).points().size()))) {
                 throw new IllegalArgumentException("invalid route presentation frame");
             }
         }
@@ -96,13 +96,13 @@ public final class RouteTransition {
         public WorldPosition point(int segment, int index) {
             WorldPosition point = route.segments().get(segment).points().get(index);
             return previous != null && segment == 0 && index < prefix
-                    ? MapRoute.interpolate(previous.segments().getFirst().points().get(index), point, progress) : point;
+                    ? MapRoute.interpolate(previous.segments().get(0).points().get(index), point, progress) : point;
         }
 
         MapRoute snapshot() {
             if (previous == null || prefix == 0) return route;
             List<MapRoute.Segment> segments = new ArrayList<>(route.segments());
-            var first = segments.getFirst();
+            var first = segments.get(0);
             List<WorldPosition> points = new ArrayList<>(first.points());
             for (int index = 0; index < prefix; index++) points.set(index, point(0, index));
             segments.set(0, new MapRoute.Segment(first.mode(), points));

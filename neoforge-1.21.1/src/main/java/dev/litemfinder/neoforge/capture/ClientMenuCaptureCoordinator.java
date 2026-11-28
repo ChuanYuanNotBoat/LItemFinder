@@ -24,7 +24,7 @@ public final class ClientMenuCaptureCoordinator {
 
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final int OPEN_DELAY_TICKS = 1;
-    private static final int CHANGE_DEBOUNCE_TICKS = 5;
+    private static final int CHANGE_DEBOUNCE_SAMPLES = 2;
 
     private final MinecraftScopeResolver scopes;
     private final RecentInteractionTracker interactions;
@@ -34,6 +34,7 @@ public final class ClientMenuCaptureCoordinator {
     private final Consumer<MenuCaptureRequest> captureSink;
 
     private ActiveCapture active;
+    private int ticks;
 
     public ClientMenuCaptureCoordinator(
             MinecraftScopeResolver scopes,
@@ -85,12 +86,12 @@ public final class ClientMenuCaptureCoordinator {
             diagnostics.degraded("session_only_identity:" + partition.kind());
         }
         HolderLookup.Provider registries = minecraft.level.registryAccess();
-        MenuFingerprint initial = fingerprints.calculate(menu, partition, registries);
         DebouncedCapture<MenuFingerprint> debounce = new DebouncedCapture<>(
                 OPEN_DELAY_TICKS,
-                CHANGE_DEBOUNCE_TICKS
+                CHANGE_DEBOUNCE_SAMPLES,
+                4
         );
-        debounce.opened(initial);
+        ticks = 0;
         active = new ActiveCapture(screen, menu, partition, identity, registries, debounce, false);
     }
 
@@ -106,11 +107,14 @@ public final class ClientMenuCaptureCoordinator {
             return;
         }
 
-        MenuFingerprint fingerprint = fingerprints.calculate(current.menu(), current.partition(), current.registries());
+        if (ticks++ % 5 != 0) return;
+        var observation = fingerprints.sample(current.menu(), current.partition(), current.registries(), java.util.List.of());
+        MenuFingerprint fingerprint = observation.fingerprint();
+        if (!current.debounce().isOpen()) current.debounce().opened(fingerprint);
         current.debounce().tick(fingerprint).ifPresent(stable -> {
             CaptureReason reason = current.captured() ? CaptureReason.CONTENT_STABLE : CaptureReason.OPEN_STABLE;
             active = current.withCaptured(true);
-            emit(current, stable, reason);
+            emit(current, observation, reason);
         });
     }
 
@@ -132,25 +136,29 @@ public final class ClientMenuCaptureCoordinator {
     private void closeActive() {
         ActiveCapture current = active;
         active = null;
-        if (current == null || !current.debounce().isOpen()) {
+        if (current == null) {
             return;
         }
-        MenuFingerprint fingerprint = fingerprints.calculate(current.menu(), current.partition(), current.registries());
+        var observation = fingerprints.sample(current.menu(), current.partition(), current.registries(), java.util.List.of());
+        MenuFingerprint fingerprint = observation.fingerprint();
+        if (!current.debounce().isOpen()) current.debounce().opened(fingerprint);
         current.debounce().closed(fingerprint).ifPresent(finalValue -> emit(
                 current,
-                finalValue,
+                observation,
                 CaptureReason.CLOSE_FINAL
         ));
     }
 
-    private void emit(ActiveCapture current, MenuFingerprint fingerprint, CaptureReason reason) {
+    private void emit(ActiveCapture current, MenuFingerprintCalculator.Observation observation, CaptureReason reason) {
         diagnostics.captured(reason);
         captureSink.accept(new MenuCaptureRequest(
                 current.identity(),
                 current.menu(),
                 current.partition(),
-                fingerprint,
-                reason
+                observation.fingerprint(),
+                reason,
+                java.util.List.of(),
+                observation
         ));
     }
 

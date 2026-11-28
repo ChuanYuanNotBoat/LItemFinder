@@ -31,12 +31,20 @@ public final class TypedInventoryAdapterRegistry<C, R> {
     }
 
     public InventoryReadResult<R> read(C context) {
+        return read(context, id -> { });
+    }
+
+    public InventoryReadResult<R> read(C context, java.util.function.Consumer<ResourceLocation> onSelection) {
         Objects.requireNonNull(context, "context must not be null");
         for (Entry<C, R> entry : candidates.get(context.getClass())) {
             try {
                 InventoryReadResult<R> result = Objects.requireNonNull(entry.reader.apply(context));
-                if (result.state() != InventoryReadResult.State.UNSUPPORTED) return result;
+                if (result.state() != InventoryReadResult.State.UNSUPPORTED) {
+                    onSelection.accept(entry.id);
+                    return result;
+                }
             } catch (RuntimeException | LinkageError failure) {
+                onSelection.accept(entry.id);
                 entry.failure = failure.getClass().getName();
                 if (entry.failures.incrementAndGet() == 1) {
                     LogUtils.getLogger().warn("Inventory adapter {} failed; preserving its last observation ({})",

@@ -10,7 +10,7 @@ import java.util.stream.IntStream;
 
 /** Detached physical slots, including empties and counts larger than a vanilla stack. */
 public record BlockInventory(String source, List<ItemStack> stacks, Optional<InventoryLayout> layout) {
-    public static final int MAX_SLOTS = 4096;
+    public static final int MAX_SLOTS = InventoryLayout.MAX_SLOTS;
 
     public BlockInventory {
         Objects.requireNonNull(source, "source must not be null");

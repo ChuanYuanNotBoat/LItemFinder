@@ -1,0 +1,118 @@
+plugins {
+    id 'java'
+    id 'net.minecraftforge.gradle' version '7.0.29'
+    id 'net.minecraftforge.renamer' version '1.1.2'
+    id 'net.minecraftforge.jarjar' version '0.2.3'
+}
+
+def minecraftVersion = '1.20.1'
+def forgeVersion = '47.4.0'
+base.archivesName = "litemfinder-forge-${minecraftVersion}"
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(17)
+
+sourceSets.main {
+    java.srcDir(rootProject.file('client-ui/src/main/java'))
+    resources.srcDir(rootProject.file('client-ui/src/main/resources'))
+}
+
+minecraft {
+    mappings channel: 'official', version: minecraftVersion
+}
+
+repositories {
+    minecraft.mavenizer(it)
+    maven fg.forgeMaven
+    maven fg.minecraftLibsMaven
+}
+
+configurations {
+    bundledProjects
+}
+
+def distribution = jarJar.register() {
+    archiveClassifier = 'dev-bundled'
+}
+
+dependencies {
+    implementation minecraft.dependency("net.minecraftforge:forge:${minecraftVersion}-${forgeVersion}")
+    implementation project(':core')
+    implementation project(':storage-sqlite')
+    bundledProjects(project(':core')) { transitive = false }
+    bundledProjects(project(':storage-sqlite')) { transitive = false }
+    add(distribution.configurationName, "org.xerial:sqlite-jdbc:${sqlite_version}") { transitive = false }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 17
+}
+
+tasks.named('processResources') {
+    def values = [mod_version: project.version, forge_version: forgeVersion]
+    inputs.properties(values)
+    filesMatching('META-INF/mods.toml') { expand values }
+}
+
+tasks.named('jar', Jar) {
+    archiveClassifier = 'dev'
+    inputs.files(configurations.bundledProjects)
+    from { configurations.bundledProjects.collect { zipTree(it).matching { exclude 'META-INF/MANIFEST.MF' } } }
+    from(rootProject.file('LICENSE')) { into 'META-INF'; rename { 'LICENSE-LITEMFINDER' } }
+    from(rootProject.file('THIRD_PARTY_NOTICES.md')) { into 'META-INF' }
+}
+
+renamer.classes('installableJar', tasks.named('jarJar')) {
+    map.from minecraft.dependency.toSrgFile
+    libraries.from configurations.compileClasspath
+    javaLauncher = javaToolchains.launcherFor(java.toolchain)
+    output = layout.buildDirectory.file("libs/${base.archivesName.get()}-${project.version}.jar")
+}
+
+def installable = tasks.named('installableJar')
+tasks.named('assemble') { dependsOn installable }
+
+def verifyInstallable = tasks.register('verifyInstallableJar') {
+    dependsOn installable
+    def archive = installable.flatMap { it.output }
+    inputs.file(archive)
+    doLast {
+        new java.util.jar.JarFile(archive.get().asFile).withCloseable { jar ->
+            def required = [
+                    'META-INF/mods.toml', 'pack.mcmeta', 'META-INF/LICENSE-LITEMFINDER',
+                    'META-INF/THIRD_PARTY_NOTICES.md', 'META-INF/jarjar/metadata.json',
+                    'dev/litemfinder/forge/LItemFinderForge.class',
+                    'dev/litemfinder/neoforge/client/gui/InventoryOverviewScreen.class',
+                    'dev/litemfinder/neoforge/client/gui/ContainerMapScreen.class',
+                    'dev/litemfinder/neoforge/client/gui/ContainerContentsScreen.class',
+                    'dev/litemfinder/neoforge/client/gui/AcquisitionPlanScreen.class',
+                    'dev/litemfinder/core/snapshot/RemovalEvidence.class',
+                    'dev/litemfinder/storage/sqlite/SqliteSnapshotRepository.class'
+            ]
+            required.each { name ->
+                if (jar.getJarEntry(name) == null) throw new GradleException("Missing Forge JAR entry: ${name}")
+            }
+            def json = new groovy.json.JsonSlurper()
+            def pack = json.parse(jar.getInputStream(jar.getJarEntry('pack.mcmeta')))
+            if (pack.pack.pack_format != 15) throw new GradleException('Wrong resource-pack version for Minecraft 1.20.1')
+            def metadata = json.parse(jar.getInputStream(jar.getJarEntry('META-INF/jarjar/metadata.json')))
+            def nested = metadata.jars
+            if (nested.size() != 1 || nested[0].identifier.artifact != 'sqlite-jdbc'
+                    || jar.getJarEntry(nested[0].path) == null) {
+                throw new GradleException('Forge JAR must embed the SQLite driver')
+            }
+            jar.entries().each { entry ->
+                if (entry.name.startsWith('dev/litemfinder/') && entry.name.endsWith('.class')) {
+                    jar.getInputStream(entry).withCloseable { stream ->
+                        def bytes = new DataInputStream(stream)
+                        bytes.skipNBytes(6)
+                        if (bytes.readUnsignedShort() > 61) {
+                            throw new GradleException("Class requires newer than Java 17: ${entry.name}")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+tasks.named('check') { dependsOn verifyInstallable }

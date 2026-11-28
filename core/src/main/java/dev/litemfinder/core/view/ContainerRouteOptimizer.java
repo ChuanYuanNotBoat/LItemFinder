@@ -121,7 +121,7 @@ public final class ContainerRouteOptimizer {
         double currentZ = origin.z();
         while (!remaining.isEmpty()) {
             int bestIndex = 0;
-            double bestDistance = distance(currentX, currentY, currentZ, remaining.getFirst());
+            double bestDistance = distance(currentX, currentY, currentZ, remaining.get(0));
             for (int index = 1; index < remaining.size(); index++) {
                 double candidate = distance(currentX, currentY, currentZ, remaining.get(index));
                 if (candidate + EPSILON < bestDistance) {

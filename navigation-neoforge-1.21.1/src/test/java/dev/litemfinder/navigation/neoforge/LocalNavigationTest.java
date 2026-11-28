@@ -2,6 +2,7 @@ package dev.litemfinder.navigation.neoforge;
 
 import dev.litemfinder.navigation.NavigationResult;
 import dev.litemfinder.navigation.Waypoint;
+import dev.litemfinder.navigation.WalkPath;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ClientChunkCache;
@@ -173,6 +174,56 @@ class LocalNavigationTest {
             assertTrue(fixture.nativeThreads.isEmpty());
         }
     }
+    @Test void guideReplansAPartialRouteAsThePlayerApproachesItsEndAndClearsWhenArriving() {
+        try (var fixture = new Fixture()) {
+            var service = mock(LocalNavigation.class);
+            var target = new Waypoint("test-scope", "minecraft:overworld", 20, 1, .5);
+            var end = new Waypoint("test-scope", "minecraft:overworld", 18.5, 1, .5);
+            var partial = new Waypoint("test-scope", "minecraft:overworld", 10.5, 1, .5);
+            var nearEnd = new Waypoint("test-scope", "minecraft:overworld", 7.5, 1, .5);
+            var first = new LocalNavigation.Result(NavigationResult.Status.PARTIAL,
+                    List.of(new WalkPath(NavigationResult.Status.PARTIAL, List.of(fixture.origin, partial), 2)),
+                    LocalNavigation.Reason.UNOBSERVED, 0, 0, Optional.of(java.time.Instant.EPOCH));
+            var second = new LocalNavigation.Result(NavigationResult.Status.FOUND,
+                    List.of(new WalkPath(NavigationResult.Status.FOUND, List.of(nearEnd, end), 2)),
+                    LocalNavigation.Reason.NONE, 0, 1, Optional.of(java.time.Instant.EPOCH));
+            when(service.routeToBlocks(fixture.origin, List.of(target))).thenReturn(CompletableFuture.completedFuture(first));
+            var replacement = new CompletableFuture<LocalNavigation.Result>();
+            when(service.routeToBlocks(nearEnd, List.of(target))).thenReturn(replacement);
+            when(fixture.game.player.position()).thenReturn(new net.minecraft.world.phys.Vec3(.5, 1, .5));
+            var guide = new WalkingGuide(fixture.game, service);
+
+            assertTrue(guide.start(List.of(target)));
+            guide.tick();
+            assertEquals(List.of(fixture.origin, partial), guide.visiblePath());
+            when(fixture.game.player.position()).thenReturn(new net.minecraft.world.phys.Vec3(7.5, 1, .5));
+            guide.tick();
+            assertEquals(List.of(fixture.origin, partial), guide.visiblePath());
+            replacement.complete(second);
+            assertEquals(List.of(nearEnd, end), guide.visiblePath());
+
+            when(fixture.game.player.position()).thenReturn(new net.minecraft.world.phys.Vec3(18.5, 1, .5));
+            guide.tick();
+            assertTrue(guide.visiblePath().isEmpty());
+            assertTrue(guide.status().getString().isEmpty());
+        }
+    }
+
+    @Test void cancellingTheGuideCancelsItsPendingSearchAndRejectsResultsFromThatRequest() {
+        try (var fixture = new Fixture()) {
+            var service = mock(LocalNavigation.class);
+            var pending = new CompletableFuture<LocalNavigation.Result>();
+            when(service.routeToBlocks(fixture.origin, List.of(fixture.target))).thenReturn(pending);
+            when(fixture.game.player.position()).thenReturn(new net.minecraft.world.phys.Vec3(.5, 1, .5));
+            var guide = new WalkingGuide(fixture.game, service);
+            assertTrue(guide.start(List.of(fixture.target)));
+            guide.tick();
+            assertTrue(guide.stop());
+            assertTrue(pending.isCancelled());
+            assertTrue(guide.visiblePath().isEmpty());
+        }
+    }
+
     private static final class Fixture implements AutoCloseable {
         final Minecraft game=mock(Minecraft.class);
         final ClientLevel world=mock(ClientLevel.class);

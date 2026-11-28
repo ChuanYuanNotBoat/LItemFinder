@@ -19,7 +19,7 @@ public record MapRoute(Kind kind, List<Segment> segments, boolean followsPlayer)
             throw new IllegalArgumentException("a provider path cannot be attached to an unverified live player position");
         }
         if (!segments.isEmpty()) {
-            String scope = segments.getFirst().points().getFirst().scope();
+            String scope = segments.get(0).points().get(0).scope();
             if (segments.stream().flatMap(segment -> segment.points().stream())
                     .anyMatch(point -> !point.scope().equals(scope))) {
                 throw new IllegalArgumentException("a route must belong to one world scope");
@@ -40,7 +40,7 @@ public record MapRoute(Kind kind, List<Segment> segments, boolean followsPlayer)
     public static MapRoute schematic(WorldPosition origin, List<WorldLocation> stops) {
         Objects.requireNonNull(stops, "stops must not be null");
         if (stops.isEmpty()) return EMPTY;
-        String scope = origin == null ? stops.getFirst().scope() : origin.scope();
+        String scope = origin == null ? stops.get(0).scope() : origin.scope();
         List<WorldPosition> points = new ArrayList<>();
         if (origin != null) points.add(origin);
         for (WorldLocation stop : stops) {
@@ -51,7 +51,7 @@ public record MapRoute(Kind kind, List<Segment> segments, boolean followsPlayer)
     }
 
     public boolean isEmpty() { return segments.isEmpty(); }
-    public WorldPosition start() { return segments.getFirst().points().getFirst(); }
+    public WorldPosition start() { return segments.get(0).points().get(0); }
 
     /** A changed world or starting dimension must never retain a previous world's visual state. */
     public boolean sameContext(MapRoute other) {
@@ -65,8 +65,8 @@ public record MapRoute(Kind kind, List<Segment> segments, boolean followsPlayer)
         for (int index = 1; index < segments.size(); index++) {
             if (!segments.get(index).equals(other.segments.get(index))) return -1;
         }
-        Segment before = segments.getFirst();
-        Segment after = other.segments.getFirst();
+        Segment before = segments.get(0);
+        Segment after = other.segments.get(0);
         if (!before.mode().equals(after.mode()) || before.points().size() != after.points().size()) return -1;
         int prefix = before.points().size();
         while (prefix > 0 && before.points().get(prefix - 1).equals(after.points().get(prefix - 1))) prefix--;

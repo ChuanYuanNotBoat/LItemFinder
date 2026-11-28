@@ -1,4 +1,11 @@
 {
+  "litemnavigation.guide.searching": "Checking the route to %s, %s, %s…",
+  "litemnavigation.guide.walking": "Follow the line to %s, %s, %s",
+  "litemnavigation.guide.segment": "Follow this segment toward %s, %s, %s",
+  "litemnavigation.guide.waiting": "No verified segment to %s, %s, %s yet",
+  "litemnavigation.guide.arrived": "Reached the final stop",
+  "litemnavigation.guide.stopped": "Walking guide stopped",
+  "litemnavigation.guide.inactive": "No walking guide is active",
   "litemnavigation.searching": "Checking observed walking space…",
   "litemnavigation.result": "%s · about %s s · %s",
   "litemnavigation.status.found": "Walking route found",

@@ -11,6 +11,11 @@ val neoVersion = providers.gradleProperty("neo_version").get()
 val parchmentMinecraftVersion = providers.gradleProperty("parchment_minecraft_version").get()
 val parchmentMappingsVersion = providers.gradleProperty("parchment_mappings_version").get()
 val sqliteVersion = providers.gradleProperty("sqlite_version").get()
+
+sourceSets.main {
+    java.srcDir(rootProject.file("client-ui/src/main/java"))
+    resources.srcDir(rootProject.file("client-ui/src/main/resources"))
+}
 val modId = providers.gradleProperty("mod_id").get()
 val coreMain = project(":core").extensions.getByType<SourceSetContainer>().named("main")
 val sqliteMain = project(":storage-sqlite").extensions.getByType<SourceSetContainer>().named("main")
@@ -257,7 +262,8 @@ tasks.register("verifyPluginProbeClient") {
     doLast {
         val log = file("run-plugin-probe/logs/latest.log").readText()
         listOf("COMPAT PROBE PASSED:", "COMPAT PROBE MAIN MENU READY:", "COMPAT PROBE SHUTDOWN:",
-                "Inventory plugins: 1 loaded, 2 skipped, 1 failed", "NAVIGATION ABSENT PROBE PASSED:").forEach { marker ->
+                "Inventory plugins: 1 loaded, 2 skipped, 1 failed", "NAVIGATION ABSENT PROBE PASSED:",
+                "STANDARD CAPABILITY PROBE PASSED:").forEach { marker ->
             check(log.contains(marker)) { "Missing packaged plugin probe evidence: $marker" }
         }
         check(!log.contains("Shutdown failure!") && !log.contains("/FATAL]")) {

@@ -13,6 +13,12 @@ import java.util.concurrent.CompletionStage;
 
 /** Loaded only by the inventory Mod's optional service lookup; standalone navigation never touches this class. */
 public final class InventoryNavigationBridge implements NavigationGateway {
+    @Override public boolean supportsGuidance() { return true; }
+    @Override public boolean startGuidance(List<WorldLocation> stops) {
+        return LItemNavigationClient.guide().start(stops.stream()
+                .map(stop -> new Waypoint(stop.scope(), stop.dimension().toString(), stop.x(), stop.y(), stop.z())).toList());
+    }
+
     @Override public long revision() {return LItemNavigationClient.service().revision();}
     @Override public CompletionStage<Overlay> route(WorldPosition origin,List<WorldLocation> stops) {
         var start=new Waypoint(origin.scope(),origin.dimension().toString(),origin.x(),origin.y(),origin.z());

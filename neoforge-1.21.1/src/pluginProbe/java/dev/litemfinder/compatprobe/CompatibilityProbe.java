@@ -46,6 +46,7 @@ public final class CompatibilityProbe {
     private static boolean brokenRan;
     private static boolean workingPassed;
     private static boolean missingLoaded;
+    private final StandardCapabilityProbe standardCapabilities;
     private boolean setupPassed;
     private boolean exiting;
     private NavigationUiProbe uiProbe;
@@ -53,6 +54,7 @@ public final class CompatibilityProbe {
     private static int readState;
 
     public CompatibilityProbe(IEventBus modBus) {
+        standardCapabilities = new StandardCapabilityProbe(modBus);
         modBus.addListener(this::complete);
         NeoForge.EVENT_BUS.addListener(this::shutdown);
         NeoForge.EVENT_BUS.addListener(this::frame);
@@ -61,6 +63,7 @@ public final class CompatibilityProbe {
     private void complete(FMLLoadCompleteEvent event) {
         event.enqueueWork(() -> {
             require(brokenRan && workingPassed && !missingLoaded, "plugin discovery/gating/rollback did not complete");
+            standardCapabilities.verify();
             verifyNavigationBridge();
             LogUtils.getLogger().info("COMPAT PROBE PASSED: addon discovery, version gating, rollback, reader, mapping, SQLite, Core search");
             setupPassed = true;
@@ -81,6 +84,8 @@ public final class CompatibilityProbe {
                 "unexpected navigation provider");
         var origin = new WorldPosition("bridge-probe", "minecraft:overworld", .5, 64, .5);
         var target = new WorldLocation("bridge-probe", NamespacedId.parse("minecraft:overworld"), 4, 64, 8);
+        require(gateway.supportsGuidance() && !gateway.startGuidance(List.of(target)),
+                "in-world guidance did not handle the no-world state across the bridge");
         var result = gateway.route(origin, List.of(target)).toCompletableFuture().getNow(null);
         require(result != null && result.status() == NavigationGateway.Status.UNKNOWN && result.segments().isEmpty(),
                 "navigation bridge did not safely return an unknown route without a world");

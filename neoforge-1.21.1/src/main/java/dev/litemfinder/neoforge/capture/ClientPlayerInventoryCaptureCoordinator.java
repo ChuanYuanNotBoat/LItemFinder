@@ -19,7 +19,7 @@ import java.util.function.Consumer;
 public final class ClientPlayerInventoryCaptureCoordinator {
 
     private static final int INITIAL_DELAY_TICKS = 1;
-    private static final int CHANGE_DEBOUNCE_TICKS = 5;
+    private static final int CHANGE_DEBOUNCE_SAMPLES = 2;
 
     private final MinecraftScopeResolver scopes;
     private final MinecraftContainerIdentityResolver identities;
@@ -31,6 +31,7 @@ public final class ClientPlayerInventoryCaptureCoordinator {
     private List<AccessorySlot> observedAccessories = List.of();
 
     private ActiveCapture active;
+    private int ticks;
     private String lastSkipReason;
 
     public ClientPlayerInventoryCaptureCoordinator(
@@ -68,6 +69,7 @@ public final class ClientPlayerInventoryCaptureCoordinator {
         InventoryMenu menu = minecraft.player.inventoryMenu;
         ActiveCapture current = active;
         if (current == null || current.menu() != menu) observedAccessories = List.of();
+        else if (++ticks % 5 != 0) return;
         accessories.read(minecraft.player).ifPresent(value -> observedAccessories = value);
         if (current == null || current.menu() != menu) {
             Optional<String> resolvedScope = scopes.resolve(minecraft);
@@ -83,24 +85,25 @@ public final class ClientPlayerInventoryCaptureCoordinator {
                 return;
             }
             HolderLookup.Provider registries = minecraft.level.registryAccess();
-            MenuFingerprint initial = fingerprints.calculate(menu, partition, registries, observedAccessories);
             DebouncedCapture<MenuFingerprint> debounce = new DebouncedCapture<>(
                     INITIAL_DELAY_TICKS,
-                    CHANGE_DEBOUNCE_TICKS
+                    CHANGE_DEBOUNCE_SAMPLES,
+                    4
             );
-            debounce.opened(initial);
             ResolvedContainerIdentity identity = identities.playerInventory(scope, minecraft.player);
             current = new ActiveCapture(scope, menu, partition, identity, registries, debounce, false);
             active = current;
         }
 
         lastSkipReason = null;
-        MenuFingerprint fingerprint = fingerprints.calculate(current.menu(), current.partition(), current.registries(), observedAccessories);
+        var observation = fingerprints.sample(current.menu(), current.partition(), current.registries(), observedAccessories);
+        MenuFingerprint fingerprint = observation.fingerprint();
         ActiveCapture capture = current;
+        if (!capture.debounce().isOpen()) capture.debounce().opened(fingerprint);
         current.debounce().tick(fingerprint).ifPresent(stable -> {
             CaptureReason reason = capture.captured() ? CaptureReason.CONTENT_STABLE : CaptureReason.OPEN_STABLE;
             active = capture.withCaptured(true);
-            emit(capture, stable, reason);
+            emit(capture, observation, reason);
         });
     }
 
@@ -111,30 +114,33 @@ public final class ClientPlayerInventoryCaptureCoordinator {
         if (current == null || !current.debounce().isOpen()) {
             return;
         }
-        MenuFingerprint fingerprint = fingerprints.calculate(current.menu(), current.partition(), current.registries(), observedAccessories);
+        var observation = fingerprints.sample(current.menu(), current.partition(), current.registries(), observedAccessories);
+        MenuFingerprint fingerprint = observation.fingerprint();
         current.debounce().closed(fingerprint).ifPresent(finalValue -> emit(
                 current,
-                finalValue,
+                observation,
                 CaptureReason.CLOSE_FINAL
         ));
     }
 
     public void reset() {
         active = null;
+        ticks = 0;
         lastSkipReason = null;
         observedAccessories = List.of();
         if (accessories instanceof EquipmentInventorySources sources) sources.clear();
     }
 
-    private void emit(ActiveCapture current, MenuFingerprint fingerprint, CaptureReason reason) {
+    private void emit(ActiveCapture current, MenuFingerprintCalculator.Observation observation, CaptureReason reason) {
         diagnostics.captured(reason);
         captureSink.accept(new MenuCaptureRequest(
                 current.identity(),
                 current.menu(),
                 current.partition(),
-                fingerprint,
+                observation.fingerprint(),
                 reason,
-                observedAccessories
+                observedAccessories,
+                observation
         ));
     }
 
