@@ -88,7 +88,14 @@ public final class SqliteSnapshotRepository implements SnapshotRepository {
 
             deleteRoot(rootSnapshot.container().id());
             insertRoot(rootSnapshot);
-            insertSnapshot(rootSnapshot, rootSnapshot.container().id(), null, null);
+            try (PreparedStatement slotInsert = connection.prepareStatement("""
+                    INSERT INTO slots(
+                        root_container_id, container_id, slot_index,
+                        item_namespace, item_path, item_variant, item_count
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """)) {
+                insertSnapshot(rootSnapshot, rootSnapshot.container().id(), null, null, slotInsert);
+            }
             connection.commit();
             return existingCaptureTime.isPresent()
                     ? SnapshotWriteResult.REPLACED
@@ -284,14 +291,17 @@ public final class SqliteSnapshotRepository implements SnapshotRepository {
             InventorySnapshot snapshot,
             ContainerId rootId,
             ContainerId parentId,
-            Integer parentSlot
+            Integer parentSlot,
+            PreparedStatement slotInsert
     ) throws SQLException {
         insertContainer(snapshot, rootId, parentId, parentSlot);
         insertMetadata(snapshot.container(), rootId);
         for (SlotSnapshot slot : snapshot.slots()) {
-            insertSlot(slot, snapshot.container().id(), rootId);
+            insertSlot(slotInsert, slot, snapshot.container().id(), rootId);
             if (slot.nestedContainer().isPresent()) {
-                insertSnapshot(slot.nestedContainer().orElseThrow(), rootId, snapshot.container().id(), slot.slot());
+                insertSnapshot(
+                        slot.nestedContainer().orElseThrow(), rootId, snapshot.container().id(), slot.slot(), slotInsert
+                );
             }
         }
     }
@@ -365,22 +375,17 @@ public final class SqliteSnapshotRepository implements SnapshotRepository {
         }
     }
 
-    private void insertSlot(SlotSnapshot slot, ContainerId containerId, ContainerId rootId) throws SQLException {
-        try (PreparedStatement statement = connection.prepareStatement("""
-                INSERT INTO slots(
-                    root_container_id, container_id, slot_index,
-                    item_namespace, item_path, item_variant, item_count
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                """)) {
-            statement.setString(1, rootId.value());
-            statement.setString(2, containerId.value());
-            statement.setInt(3, slot.slot());
-            statement.setString(4, slot.stack().item().namespace());
-            statement.setString(5, slot.stack().item().id());
-            statement.setString(6, slot.stack().item().variant());
-            statement.setLong(7, slot.stack().count());
-            statement.executeUpdate();
-        }
+    private static void insertSlot(
+            PreparedStatement statement, SlotSnapshot slot, ContainerId containerId, ContainerId rootId
+    ) throws SQLException {
+        statement.setString(1, rootId.value());
+        statement.setString(2, containerId.value());
+        statement.setInt(3, slot.slot());
+        statement.setString(4, slot.stack().item().namespace());
+        statement.setString(5, slot.stack().item().id());
+        statement.setString(6, slot.stack().item().variant());
+        statement.setLong(7, slot.stack().count());
+        statement.executeUpdate();
     }
 
     private InventorySnapshot readSnapshot(
